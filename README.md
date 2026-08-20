@@ -8,10 +8,10 @@ Leveraging Large Language Models (LLMs) combined with the Roslyn C# compiler, Ln
 
 ## ⚡ Quick Setup Guide
 
-Get fully configured in under 2 minutes using cloud-based AI generation (Mistral AI Codestral):
+Get fully configured in under 2 minutes using cloud-based AI generation (Remote OpenAI API Model):
 
 1. **Launch Wizard:** Open the wizard via **`Window > Laundry & Dishes > Setup Wizard`**.
-2. **Run Automation:** Click the **`⚡ Quick Setup (Mistral AI)`** button in the setup window. This will automatically detect or create the required Assembly Definitions (`.asmdef`) and target Test Database.
+2. **Run Automation:** Click the **`⚡ Quick Setup (Remote AI)`** button in the setup window. This will automatically detect or create the required Assembly Definitions (`.asmdef`) and target Test Database.
 3. **Get API Key:** Obtain an API key from the [Mistral AI Console](https://console.mistral.ai/?profile_dialog=api-keys).
 4. **Authenticate:** Paste your key into the **`API Key`** field and click **`Finish Setup`**.
 
@@ -29,7 +29,7 @@ LnD relies heavily on Assembly Definitions (`.asmdef`) for several technical rea
 
 ## 💻 Local Model Execution (Offline Mode)
 
-While cloud execution via Mistral AI is enabled by default, LnD supports fully offline local execution using GGUF models via `Llama.cpp`.
+LnD supports fully offline local execution using GGUF models via `Llama.cpp`.
 
 ### Recommended Local Models
 
@@ -40,7 +40,7 @@ For optimal test code generation, the following fine-tuned models are recommende
 * **[Qwen 3.5 4B Super-Coder (Q4_0)](https://huggingface.co/jica98/qwen3.5-4B-super-coder/resolve/main/qwen3.5-4B-super-coder.Q4_0.gguf?download=true)**
   *Lightweight option ideal for rapid local testing on mid-range GPUs or CPUs. Requires a GPU with ~3GB+ VRAM.*
 
-To use local models, change the **Provider Type** to `LlamaCppDirect` in `LnD Settings` and point the **GGUF Model File Path** to your downloaded file.
+To use local models, change the **Provider Type** to `LlamaCppDirect` in `LnD Settings` and point the **GGUF Model File Path** to your downloaded file. 
 
 ---
 
