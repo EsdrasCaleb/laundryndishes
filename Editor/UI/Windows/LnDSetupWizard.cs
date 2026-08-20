@@ -18,7 +18,7 @@ namespace LaundryNDishes.UI
 
         private const string MistralApiKeyUrl = "https://console.mistral.ai/?profile_dialog=api-keys";
 
-        [MenuItem("Window/Laundry & Dishes/Setup Wizard")]
+        //[MenuItem("Window/Laundry & Dishes/Setup Wizard", true)]
         public static void ShowWindow()
         {
             var window = GetWindow<LnDSetupWizard>(true, "Laundry & Dishes - Setup Wizard", true);
@@ -26,6 +26,7 @@ namespace LaundryNDishes.UI
             window.maxSize = new Vector2(700, 750);
             window.Show();
         }
+        
 
         private void OnEnable()
         {
@@ -48,7 +49,6 @@ namespace LaundryNDishes.UI
             DrawHeaderTabs();
             EditorGUILayout.Space(15);
 
-            // Renderiza o conteúdo com base na aba atual
             switch (currentStep)
             {
                 case SetupStep.FoldersAssemblies: DrawFoldersAssembliesStep(); break;
@@ -144,7 +144,7 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                string guid = AssetDatabase.FindAssets("t:TestDatabase").FirstOrDefault();
+                string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
                 if (!string.IsNullOrEmpty(guid))
                 {
                     AssociateAvailableDatabase(config);
@@ -154,7 +154,7 @@ namespace LaundryNDishes.UI
         
         private void AssociateAvailableDatabase(LnDConfig config)
         {
-            string guid = AssetDatabase.FindAssets("t:TestDatabase").FirstOrDefault();
+            string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
                             
             if (!string.IsNullOrEmpty(guid))
             {
@@ -170,7 +170,6 @@ namespace LaundryNDishes.UI
             EditorGUILayout.LabelField("AI Model / LLM Provider Configuration", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
             
-            // Força o provedor seguro para nuvem (Mistral AI)
             config.ProviderType = LLMProviderType.OpenAIRestServer;
 
             EditorGUILayout.HelpBox("Powered by Codestral: Mistral AI's flagship model tailored explicitly for code tasks. Local model execution is disabled in standard setup to prevent hardware strain.", MessageType.Info);
@@ -265,10 +264,9 @@ namespace LaundryNDishes.UI
         {
             var config = LnDConfig.instance;
 
-            // 1. Cria ou associa assemblies e banco de dados
             AutoCreateMissingAssemblies(config);
             
-            string guid = AssetDatabase.FindAssets("t:TestDatabase").FirstOrDefault();
+            string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
             if (string.IsNullOrEmpty(guid))
             {
                 CreateAndAssignNewDatabase(config);
@@ -278,13 +276,11 @@ namespace LaundryNDishes.UI
                 AssociateAvailableDatabase(config);
             }
 
-            // 2. Configura estritamente o Mistral AI
             config.ProviderType = LLMProviderType.OpenAIRestServer;
             config.LlmServerUrl = "https://api.mistral.ai/v1/chat/completions";
             config.LlmModel = "codestral-latest";
             config.Save();
 
-            // 3. Abre o painel diretamente no modal de criação de chaves de API
             Help.BrowseURL(MistralApiKeyUrl);
 
             currentStep = SetupStep.ModelConfig;
@@ -307,21 +303,41 @@ namespace LaundryNDishes.UI
         
         private void AutoCreateMissingAssemblies(LnDConfig config)
         {
-            // 1 & 2. Tenta encontrar assemblies existentes (PlayMode/Editor tests e Main Project)
+            // 1. Procura e atribui assemblies existentes dentro da pasta Assets
             FindAndAssignExistingAssemblies(config);
 
-            // 3. Se não houver um asmdef de projeto runtime, busca no projeto ou gera um seguro
+            // 2. Procura assembly runtime de projeto dentro da pasta Assets
             if (config.MainProjectAssembly == null)
             {
                 config.MainProjectAssembly = FindMainProjectAssembly(config);
             }
 
+            // 3. Se foram detectados assemblies de teste em Assets/, pede confirmação ao usuário
+            bool hasTestAssemblies = (config.PlayModeTestAssembly != null || config.EditorTestAssembly != null);
+            if (hasTestAssemblies)
+            {
+                bool proceedCreate = EditorUtility.DisplayDialog(
+                    "Test Assemblies Detected",
+                    "Existing test Assembly Definitions were found in your Assets folder.\n\n" +
+                    "Do you want to create new ones anyway or keep using the detected assemblies?",
+                    "Create New",
+                    "Use Existing"
+                );
+
+                if (!proceedCreate)
+                {
+                    config.Save();
+                    return;
+                }
+            }
+
+            // 4. Se não há assembly do projeto, cria um mantendo validação rigorosa de existência em disco
             if (config.MainProjectAssembly == null)
             {
                 string mainAsmName = CreateUniqueGameAssembly(config);
                 AssetDatabase.Refresh();
                 
-                string[] guids = AssetDatabase.FindAssets($"{mainAsmName} t:AssemblyDefinitionAsset");
+                string[] guids = AssetDatabase.FindAssets($"{mainAsmName} t:AssemblyDefinitionAsset", new[] { "Assets" });
                 if (guids.Length > 0)
                 {
                     string asmPath = AssetDatabase.GUIDToAssetPath(guids[0]);
@@ -331,37 +347,32 @@ namespace LaundryNDishes.UI
 
             string mainAsmNameResolved = config.MainProjectAssembly != null ? config.MainProjectAssembly.name : "";
 
-            // 4. Cria apenas os assemblies de teste que realmente continuam faltando
             string playPath = string.IsNullOrEmpty(config.PlayTestDestinationFolder) ? "Assets/LnDTests" : config.PlayTestDestinationFolder;
             string editPath = string.IsNullOrEmpty(config.EditorTestScriptsFolder) ? playPath + "/Editor" : config.EditorTestScriptsFolder;
 
-            if (config.PlayModeTestAssembly == null)
-            {
-                if (!Directory.Exists(playPath)) Directory.CreateDirectory(playPath);
-                CreateNewTestAsmdef(playPath, false, mainAsmNameResolved);
-            }
+            if (!Directory.Exists(playPath)) Directory.CreateDirectory(playPath);
+            if (!Directory.Exists(editPath)) Directory.CreateDirectory(editPath);
 
-            if (config.EditorTestAssembly == null)
-            {
-                if (!Directory.Exists(editPath)) Directory.CreateDirectory(editPath);
-                CreateNewTestAsmdef(editPath, true, mainAsmNameResolved);
-            }
+            CreateNewTestAsmdef(playPath, false, mainAsmNameResolved);
+            CreateNewTestAsmdef(editPath, true, mainAsmNameResolved);
 
             AssetDatabase.Refresh();
             
-            // Atualiza referências finais no config
             FindAndAssignExistingAssemblies(config);
             config.Save();
         }
 
         private void FindAndAssignExistingAssemblies(LnDConfig config)
         {
-            string[] guids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
+            // Busca estritamente dentro do diretório 'Assets'
+            string[] guids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" });
 
             foreach (var guid in guids)
             {
                 string asmPath = AssetDatabase.GUIDToAssetPath(guid);
-                if (!File.Exists(asmPath)) continue;
+                
+                // Ignora explicitamente Packages ou arquivos que não existem fisicamente em Assets/
+                if (!asmPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !File.Exists(asmPath)) continue;
 
                 var asmAsset = AssetDatabase.LoadAssetAtPath<AssemblyDefinitionAsset>(asmPath);
                 if (asmAsset == null) continue;
@@ -389,12 +400,12 @@ namespace LaundryNDishes.UI
 
         private AssemblyDefinitionAsset FindMainProjectAssembly(LnDConfig config)
         {
-            string[] guids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
+            string[] guids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" });
 
             foreach (var guid in guids)
             {
                 string asmPath = AssetDatabase.GUIDToAssetPath(guid);
-                if (!File.Exists(asmPath)) continue;
+                if (!asmPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !File.Exists(asmPath)) continue;
 
                 var asmAsset = AssetDatabase.LoadAssetAtPath<AssemblyDefinitionAsset>(asmPath);
                 if (asmAsset == null) continue;
@@ -417,7 +428,7 @@ namespace LaundryNDishes.UI
 
         private string CreateUniqueGameAssembly(LnDConfig config, string baseAsmName = "GameMain")
         {
-            var allAsmGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
+            string[] allAsmGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" });
             HashSet<string> existingAsmNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<string> referencesList = new List<string>();
 
@@ -425,8 +436,8 @@ namespace LaundryNDishes.UI
             {
                 string asmPath = AssetDatabase.GUIDToAssetPath(guid);
                 
-                // Validação de existência física do arquivo
-                if (!File.Exists(asmPath)) continue;
+                // Garante que só olha para Assets/ e que o arquivo existe fisicamente
+                if (!asmPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !File.Exists(asmPath)) continue;
 
                 string asmName = Path.GetFileNameWithoutExtension(asmPath);
                 if (string.IsNullOrEmpty(asmName)) continue;
@@ -435,7 +446,7 @@ namespace LaundryNDishes.UI
 
                 string content = File.ReadAllText(asmPath);
 
-                // FILTRO CRÍTICO: Evita estritamente qualquer assembly de testes no asmdef do projeto
+                // Evita estritamente assemblies de testes ou o próprio plugin
                 bool isTestAssembly = content.Contains("TestAssemblies") 
                                       || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0
                                       || asmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)

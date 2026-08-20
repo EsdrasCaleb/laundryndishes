@@ -6,7 +6,7 @@ namespace LaundryNDishes.UI
 {
     public class LnDTermsWindow : EditorWindow
     {
-        [MenuItem("Window/Laundry & Dishes/Research Terms & Consent")]
+        //[MenuItem("Window/Laundry & Dishes/Research Terms & Consent")]
         public static void ShowWindow()
         {
             var window = GetWindow<LnDTermsWindow>(true, "Research Consent Form (RCLE)", true);

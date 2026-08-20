@@ -1,49 +1,80 @@
 # Laundry & Dishes (LnD) - Unity LLM Test Generator 🧪🤖
 
-**Laundry & Dishes (LnD)** is an automated tool for Unity designed to eliminate the repetitive work (the "dirty dishes") of creating unit tests. 
+**Laundry & Dishes (LnD)** is an automated tool for Unity designed to eliminate the repetitive chore (the "dirty dishes") of writing unit tests. Developed as part of **Esdras Caleb's Ph.D. research thesis**, the project aims to advance software engineering practices in game development, starting with AI-assisted automated testing.
 
-Leveraging the power of LLMs (Large Language Models) combined with the Roslyn compiler, LnD analyzes your project's scripts, understands the intention of your public methods, and automatically generates, validates, and compiles unit tests (via NUnit/Unity Test Framework) — all validated in-memory, without generating temporary files or breaking your project.
+Leveraging Large Language Models (LLMs) combined with the Roslyn C# compiler, LnD analyzes your project's scripts, infers the intent of public methods, and automatically generates, validates, and compiles unit tests (NUnit/Unity Test Framework) in-memory—without corrupting your project or creating temporary file clutter.
+
+---
+
+## ⚡ Quick Setup Guide
+
+Get fully configured in under 2 minutes using cloud-based AI generation (Mistral AI Codestral):
+
+1. **Launch Wizard:** Open the wizard via **`Window > Laundry & Dishes > Setup Wizard`**.
+2. **Run Automation:** Click the **`⚡ Quick Setup (Mistral AI)`** button in the setup window. This will automatically detect or create the required Assembly Definitions (`.asmdef`) and target Test Database.
+3. **Get API Key:** Obtain an API key from the [Mistral AI Console](https://console.mistral.ai/?profile_dialog=api-keys).
+4. **Authenticate:** Paste your key into the **`API Key`** field and click **`Finish Setup`**.
+
+---
+
+## ⚙️ Why Assembly Definitions (`.asmdef`) Are Required
+
+LnD relies heavily on Assembly Definitions (`.asmdef`) for several technical reasons:
+
+* **Roslyn In-Memory Compilation:** To validate AI-generated code without touching your disk or forcing slow Unity recompilations, LnD uses `Microsoft.CodeAnalysis.CSharp` (Roslyn). Roslyn needs clear, bounded metadata boundaries provided by `.asmdef` files to resolve namespaces and type references.
+* **Test Isolation:** The Unity Test Framework strictly requires test scripts (PlayMode and Editor) to reside in dedicated test assemblies referencing `UnityEngine.TestRunner` and `nunit.framework`.
+* **Dependency Mapping:** Linking your runtime code to a specific `.asmdef` allows LnD to safely pass only relevant source dependencies to the LLM context while preventing circular dependencies.
+
+---
+
+## 💻 Local Model Execution (Offline Mode)
+
+While cloud execution via Mistral AI is enabled by default, LnD supports fully offline local execution using GGUF models via `Llama.cpp`.
+
+### Recommended Local Models
+
+For optimal test code generation, the following fine-tuned models are recommended:
+
+* **[Qwen 3.5 9B Super-Coder (Q4_0)](https://huggingface.co/jica98/qwen3.5-9B-super-coder/resolve/main/qwen3.5-9B-super-coder.Q4_0.gguf?download=true)**
+  *High-accuracy option for complex class structures. Requires a GPU with ~6GB+ VRAM.*
+* **[Qwen 3.5 4B Super-Coder (Q4_0)](https://huggingface.co/jica98/qwen3.5-4B-super-coder/resolve/main/qwen3.5-4B-super-coder.Q4_0.gguf?download=true)**
+  *Lightweight option ideal for rapid local testing on mid-range GPUs or CPUs. Requires a GPU with ~3GB+ VRAM.*
+
+To use local models, change the **Provider Type** to `LlamaCppDirect` in `LnD Settings` and point the **GGUF Model File Path** to your downloaded file.
 
 ---
 
 ## 🚀 Operating Modes
 
-LnD was built to adapt to your workflow, functioning both visually within the Editor and automatically via the Command Line Interface (CLI).
-
 ### 1. Editor Mode (GUI)
-Ideal for day-to-day development, when you have just created or modified a class and need to ensure its test coverage.
 
-**Step-by-step:**
-1. In the Unity `Project` window, right-click the C# script you want to test.
-2. In the context menu, select **`LnD > Generate Automated Tests`**.
-3. A window (Hub) will open listing all the testable (public) methods of that class.
-4. Select the methods you want to cover and click **Generate**.
-5. LnD will communicate with the AI, generate the tests, compile them silently in the background, and update the Unity `Test Runner` automatically.
+1. Right-click any C# script in the Unity `Project` window.
+2. Select **`LnD > Generate Automated Tests`**.
+3. In the Hub window, select the public methods you want to cover and click **Generate**.
+4. LnD generates, compiles, and validates the tests in the background before updating the Unity `Test Runner`.
 
-### 2. CLI Mode (Command Line)
-Perfect for CI/CD pipelines or for running massive batch test generations overnight. 
+### 2. CLI Mode (Command Line Interface)
 
-To run via CLI, you must execute Unity in *batchmode*, calling LnD's static methods. 
+Ideal for CI/CD pipelines or automated batch generation.
 
-**A) Generate tests for a specific file:**
+**Generate tests for a specific file:**
+
 ```bash
 <path_to_unity> -quit -batchmode -projectPath <path_to_project> -executeMethod LaundryNDishes.CLI.GenerateForFile -scriptPath "Assets/Scripts/MyScript.cs"
 
 ```
 
-**B) Generate tests for an entire folder:**
+**Generate tests for an entire folder:**
 
 ```bash
 <path_to_unity> -quit -batchmode -projectPath <path_to_project> -executeMethod LaundryNDishes.CLI.GenerateForFolder -folderPath "Assets/Scripts/Core"
 
 ```
 
-*(Note: Replace the `-executeMethod` names above with the exact method names you defined in your CLI integration class).*
-
 ---
 
-## ⚙️ Architecture and Performance
+## 🏗️ Core Architecture & Performance
 
-* **Zero Garbage:** The AI-generated tests are validated in RAM using `Microsoft.CodeAnalysis.CSharp` (Roslyn). No temporary `.cs` or `.dll` files are written to the disk during validation.
-* **Smart Context:** Only the strictly necessary code is sent to the LLM, saving tokens and improving the AI's accuracy.
-* **Integrated Database:** The status of generations and executions is saved in the `TestDatabase`, allowing you to manage and track which files need to be regenerated in future iterations.
+* **Zero Garbage Validation:** Tests generated by AI are compiled in RAM using Roslyn. Broken code is discarded before writing to disk, keeping your console clear of compiler errors.
+* **Smart Context Truncation:** Only relevant method signatures and dependencies are sent to the model, minimizing context usage and maximizing accuracy.
+* **Integrated Test Database:** Generation history and test execution outcomes are preserved in a local `TestDatabase` asset, enabling smart regeneration tracking over time.
