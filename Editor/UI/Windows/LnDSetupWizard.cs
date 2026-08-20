@@ -312,26 +312,27 @@ namespace LaundryNDishes.UI
                 config.MainProjectAssembly = FindMainProjectAssembly(config);
             }
 
-            // 3. Se foram detectados assemblies de teste em Assets/, pede confirmação ao usuário
+            // 3. Se foram detectados assemblies de teste em Assets/, pergunta se deseja recriar ou manter
             bool hasTestAssemblies = (config.PlayModeTestAssembly != null || config.EditorTestAssembly != null);
             if (hasTestAssemblies)
             {
-                bool proceedCreate = EditorUtility.DisplayDialog(
+                bool recreateAll = EditorUtility.DisplayDialog(
                     "Test Assemblies Detected",
                     "Existing test Assembly Definitions were found in your Assets folder.\n\n" +
-                    "Do you want to create new ones anyway or keep using the detected assemblies?",
-                    "Create New",
-                    "Use Existing"
+                    "Do you want to create new ones (overwrite) or keep the detected assemblies and create only missing ones?",
+                    "Recreate All",
+                    "Keep & Fill Missing"
                 );
 
-                if (!proceedCreate)
+                // Se escolher recriar, limpamos a seleção para forçar a geração de novos
+                if (recreateAll)
                 {
-                    config.Save();
-                    return;
+                    config.PlayModeTestAssembly = null;
+                    config.EditorTestAssembly = null;
                 }
             }
 
-            // 4. Se não há assembly do projeto, cria um mantendo validação rigorosa de existência em disco
+            // 4. Se não há assembly do projeto, cria um (agora referenciando TUDO, incluindo Packages)
             if (config.MainProjectAssembly == null)
             {
                 string mainAsmName = CreateUniqueGameAssembly(config);
@@ -350,16 +351,125 @@ namespace LaundryNDishes.UI
             string playPath = string.IsNullOrEmpty(config.PlayTestDestinationFolder) ? "Assets/LnDTests" : config.PlayTestDestinationFolder;
             string editPath = string.IsNullOrEmpty(config.EditorTestScriptsFolder) ? playPath + "/Editor" : config.EditorTestScriptsFolder;
 
-            if (!Directory.Exists(playPath)) Directory.CreateDirectory(playPath);
-            if (!Directory.Exists(editPath)) Directory.CreateDirectory(editPath);
+            // 5. Cria apenas os assemblies de teste que AINDA faltarem
+            if (config.PlayModeTestAssembly == null)
+            {
+                if (!Directory.Exists(playPath)) Directory.CreateDirectory(playPath);
+                CreateNewTestAsmdef(playPath, false, mainAsmNameResolved);
+            }
+            else
+            {
+                // Se já existia, garante que ele passe a referenciar o GameAssembly criado/definido
+                EnsureReferenceInAsmdef(config.PlayModeTestAssembly, mainAsmNameResolved);
+            }
 
-            CreateNewTestAsmdef(playPath, false, mainAsmNameResolved);
-            CreateNewTestAsmdef(editPath, true, mainAsmNameResolved);
+            if (config.EditorTestAssembly == null)
+            {
+                if (!Directory.Exists(editPath)) Directory.CreateDirectory(editPath);
+                CreateNewTestAsmdef(editPath, true, mainAsmNameResolved);
+            }
+            else
+            {
+                // Se já existia, garante que ele passe a referenciar o GameAssembly criado/definido
+                EnsureReferenceInAsmdef(config.EditorTestAssembly, mainAsmNameResolved);
+            }
 
             AssetDatabase.Refresh();
             
             FindAndAssignExistingAssemblies(config);
             config.Save();
+        }
+
+        private string CreateUniqueGameAssembly(LnDConfig config, string baseAsmName = "GameMain")
+        {
+            // Busca TODOS os assemblies do projeto inteiro (incluindo os de Packages/)
+            string[] allAsmGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
+            HashSet<string> existingAsmNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> referencesList = new List<string>();
+
+            foreach (var guid in allAsmGuids)
+            {
+                string asmPath = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(asmPath)) continue;
+
+                string asmName = Path.GetFileNameWithoutExtension(asmPath);
+                if (string.IsNullOrEmpty(asmName)) continue;
+
+                existingAsmNames.Add(asmName);
+
+                string fullPath = Path.GetFullPath(asmPath);
+                if (!File.Exists(fullPath)) continue;
+
+                string content = File.ReadAllText(fullPath);
+
+                // Evita referenciar assemblies de testes ou o próprio plugin
+                bool isTestAssembly = content.Contains("TestAssemblies") 
+                                      || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0
+                                      || asmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
+                                      || (config.PlayModeTestAssembly != null && asmName.Equals(config.PlayModeTestAssembly.name, StringComparison.OrdinalIgnoreCase))
+                                      || (config.EditorTestAssembly != null && asmName.Equals(config.EditorTestAssembly.name, StringComparison.OrdinalIgnoreCase));
+
+                bool isPluginAssembly = asmPath.IndexOf("LaundryNDishes", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (!isTestAssembly && !isPluginAssembly)
+                {
+                    referencesList.Add($"\"{asmName}\"");
+                }
+            }
+
+            string uniqueName = baseAsmName;
+            string rootAsmPath = $"Assets/{uniqueName}.asmdef";
+            int counter = 1;
+
+            while (File.Exists(rootAsmPath) || existingAsmNames.Contains(uniqueName))
+            {
+                uniqueName = $"{baseAsmName}{counter}";
+                rootAsmPath = $"Assets/{uniqueName}.asmdef";
+                counter++;
+            }
+
+            string gameReferencesJson = referencesList.Count > 0 ? string.Join(",\n        ", referencesList) : "";
+            
+            string rootAsmContent = $@"{{
+            ""name"": ""{uniqueName}"",
+            ""references"": [
+                {gameReferencesJson}
+            ],
+            ""includePlatforms"": [],
+            ""excludePlatforms"": []
+        }}";
+
+            File.WriteAllText(rootAsmPath, rootAsmContent);
+            return uniqueName;
+        }
+
+        private void EnsureReferenceInAsmdef(AssemblyDefinitionAsset asmAsset, string targetAsmName)
+        {
+            if (asmAsset == null || string.IsNullOrEmpty(targetAsmName)) return;
+
+            string asmPath = AssetDatabase.GetAssetPath(asmAsset);
+            string fullPath = Path.GetFullPath(asmPath);
+            if (!File.Exists(fullPath)) return;
+
+            string content = File.ReadAllText(fullPath);
+            if (content.Contains($"\"{targetAsmName}\"")) return; // Já tem a referência
+
+            // Injeta a referência no arquivo .asmdef existente
+            if (content.Contains("\"references\": ["))
+            {
+                content = content.Replace("\"references\": [", $"\"references\": [\n        \"{targetAsmName}\",");
+            }
+            else
+            {
+                int lastBrace = content.LastIndexOf('}');
+                if (lastBrace >= 0)
+                {
+                    string referencesString = $",\n    \"references\": [\n        \"{targetAsmName}\"\n    ]\n";
+                    content = content.Insert(lastBrace, referencesString);
+                }
+            }
+
+            File.WriteAllText(fullPath, content);
         }
 
         private void FindAndAssignExistingAssemblies(LnDConfig config)
@@ -424,67 +534,6 @@ namespace LaundryNDishes.UI
             }
 
             return null;
-        }
-
-        private string CreateUniqueGameAssembly(LnDConfig config, string baseAsmName = "GameMain")
-        {
-            string[] allAsmGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" });
-            HashSet<string> existingAsmNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            List<string> referencesList = new List<string>();
-
-            foreach (var guid in allAsmGuids)
-            {
-                string asmPath = AssetDatabase.GUIDToAssetPath(guid);
-                
-                // Garante que só olha para Assets/ e que o arquivo existe fisicamente
-                if (!asmPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !File.Exists(asmPath)) continue;
-
-                string asmName = Path.GetFileNameWithoutExtension(asmPath);
-                if (string.IsNullOrEmpty(asmName)) continue;
-
-                existingAsmNames.Add(asmName);
-
-                string content = File.ReadAllText(asmPath);
-
-                // Evita estritamente assemblies de testes ou o próprio plugin
-                bool isTestAssembly = content.Contains("TestAssemblies") 
-                                      || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0
-                                      || asmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
-                                      || (config.PlayModeTestAssembly != null && asmName.Equals(config.PlayModeTestAssembly.name, StringComparison.OrdinalIgnoreCase))
-                                      || (config.EditorTestAssembly != null && asmName.Equals(config.EditorTestAssembly.name, StringComparison.OrdinalIgnoreCase));
-
-                bool isPluginAssembly = asmPath.IndexOf("LaundryNDishes", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                if (!isTestAssembly && !isPluginAssembly)
-                {
-                    referencesList.Add($"\"{asmName}\"");
-                }
-            }
-
-            string uniqueName = baseAsmName;
-            string rootAsmPath = $"Assets/{uniqueName}.asmdef";
-            int counter = 1;
-
-            while (File.Exists(rootAsmPath) || existingAsmNames.Contains(uniqueName))
-            {
-                uniqueName = $"{baseAsmName}{counter}";
-                rootAsmPath = $"Assets/{uniqueName}.asmdef";
-                counter++;
-            }
-
-            string gameReferencesJson = referencesList.Count > 0 ? string.Join(",\n        ", referencesList) : "";
-            
-            string rootAsmContent = $@"{{
-    ""name"": ""{uniqueName}"",
-    ""references"": [
-        {gameReferencesJson}
-    ],
-    ""includePlatforms"": [],
-    ""excludePlatforms"": []
-}}";
-
-            File.WriteAllText(rootAsmPath, rootAsmContent);
-            return uniqueName;
         }
 
         private void CreateNewTestAsmdef(string folderPath, bool isEditor, string mainAsmName)
