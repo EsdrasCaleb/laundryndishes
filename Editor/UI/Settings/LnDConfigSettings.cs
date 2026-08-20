@@ -32,6 +32,12 @@ namespace LaundryNDishes.UI
         {
             var config = LnDConfig.instance;
             
+            
+            // --------------------------------------------------------------------------
+            // Start change detection and Undo tracking
+            EditorGUI.BeginChangeCheck(); 
+            Undo.RecordObject(config, "Modify Laundry & Dishes Settings");
+            
             // Inicializa o downloader sob demanda e escuta o progresso para repintar a UI
             if (_backendDownloader == null)
             {
@@ -55,34 +61,49 @@ namespace LaundryNDishes.UI
             GUI.backgroundColor = Color.white; // Reseta a cor
             
             EditorGUILayout.Space(15);
-
-            // --- TELEMETRY & SYSTEM INFO ---
-            EditorGUILayout.LabelField("Telemetry & System Info", EditorStyles.boldLabel);
-            bool previous = config.TelemetryEnabled;
-
-            bool current = EditorGUILayout.Toggle(
-                "Share anonymised telemetry for research",
-                previous
-            );
-
-            if (previous != current)
+            if (config.TermsShown)
             {
-                config.TelemetryEnabled = current;
-                OnTelemetryChanged(previous, current);
+                // --- TELEMETRY & SYSTEM INFO ---
+                EditorGUILayout.LabelField("Telemetry & System Info", EditorStyles.boldLabel);
+                bool previous = config.TelemetryEnabled;
+
+                EditorGUILayout.BeginHorizontal();
+
+                bool current = EditorGUILayout.Toggle(
+                    "Share anonymised telemetry for research",
+                    previous
+                );
+
+                // Exibe o botão SE E SOMENTE SE a telemetria estiver ativada
+                if (current)
+                {
+                    GUI.backgroundColor = new Color(0.35f, 0.35f, 0.75f);
+                    if (GUILayout.Button(new GUIContent("📄 RCLE Terms", "View the complete the Research Consent Form"),
+                            GUILayout.Width(150)))
+                    {
+                        Application.OpenURL("https://esdrascaleb.github.io/surveyLnD/#/editor-rcle");
+                    }
+
+                    GUI.backgroundColor = Color.white; // Reseta a cor
+                }
+
+                EditorGUILayout.EndHorizontal();
+
+                if (previous != current)
+                {
+                    config.TelemetryEnabled = current;
+                    OnTelemetryChanged(previous, current);
+                }
+
+                GUI.enabled = false;
+                EditorGUILayout.TextField("Installation ID", LnDConfig.instance.InstallationId);
+                GUI.enabled = true;
+                EditorGUILayout.HelpBox(
+                    "Telemetry data is stored locally in this file. You may inspect or delete it manually at any time.",
+                    MessageType.Info
+                );
+                EditorGUILayout.Space(10);
             }
-            GUI.enabled = false;
-            EditorGUILayout.TextField("Installation ID", LnDConfig.instance.InstallationId);
-            GUI.enabled = true;
-            EditorGUILayout.HelpBox(
-                "Telemetry data is stored locally in this file. You may inspect or delete it manually at any time.",
-                MessageType.Info
-            );
-            EditorGUILayout.Space(10);
-            
-            // --------------------------------------------------------------------------
-            // Start change detection and Undo tracking
-            EditorGUI.BeginChangeCheck(); 
-            Undo.RecordObject(config, "Modify Laundry & Dishes Settings");
 
             // --- STORAGE SCOPE CONFIGURATION ---
             EditorGUILayout.LabelField("Storage Scope Configuration", EditorStyles.boldLabel);

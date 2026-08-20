@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 namespace LaundryNDishes.Core
 {
     public enum LLMProviderType { OpenAIRestServer, LlamaCppDirect }
-
+    
     // --- NOVO ENUM DE HARDWARE ---
     public enum LlamaCppHardwareBackend 
     { 
@@ -121,6 +121,12 @@ namespace LaundryNDishes.Core
         {
             get => EditorPrefs.GetBool(GlobalPrefPrefix + "BoostrapWizardShown", false);
             set => EditorPrefs.SetBool(GlobalPrefPrefix + "BoostrapWizardShown", value);
+        }
+        
+        public bool TermsShown
+        {
+            get => EditorPrefs.GetBool(GlobalPrefPrefix + "TermsShown", false);
+            set => EditorPrefs.SetBool(GlobalPrefPrefix + "TermsShown", value);
         }
        
         public AssemblyDefinitionAsset MainProjectAssembly { get => mainProjectAssembly; set => mainProjectAssembly = value; }
