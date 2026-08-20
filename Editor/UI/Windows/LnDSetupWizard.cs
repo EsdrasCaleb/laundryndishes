@@ -379,12 +379,13 @@ namespace LaundryNDishes.UI
             FindAndAssignExistingAssemblies(config);
             config.Save();
         }
+        
 
         private string CreateUniqueGameAssembly(LnDConfig config, string baseAsmName = "GameMain")
         {
-            // Busca TODOS os assemblies do projeto inteiro (incluindo os de Packages/)
             string[] allAsmGuids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset");
             HashSet<string> existingAsmNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> addedReferences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<string> referencesList = new List<string>();
 
             foreach (var guid in allAsmGuids)
@@ -392,28 +393,49 @@ namespace LaundryNDishes.UI
                 string asmPath = AssetDatabase.GUIDToAssetPath(guid);
                 if (string.IsNullOrEmpty(asmPath)) continue;
 
-                string asmName = Path.GetFileNameWithoutExtension(asmPath);
-                if (string.IsNullOrEmpty(asmName)) continue;
-
-                existingAsmNames.Add(asmName);
-
                 string fullPath = Path.GetFullPath(asmPath);
                 if (!File.Exists(fullPath)) continue;
 
                 string content = File.ReadAllText(fullPath);
 
-                // Evita referenciar assemblies de testes ou o próprio plugin
+                // Lê a propriedade "name" real de dentro do JSON
+                string actualAsmName = null;
+                try
+                {
+                    var asmData = JsonUtility.FromJson<AsmdefData>(content);
+                    if (asmData != null && !string.IsNullOrEmpty(asmData.name))
+                    {
+                        actualAsmName = asmData.name;
+                    }
+                }
+                catch { }
+
+                // Fallback caso falhe o parse do JSON
+                if (string.IsNullOrEmpty(actualAsmName))
+                {
+                    actualAsmName = Path.GetFileNameWithoutExtension(asmPath);
+                }
+
+                if (string.IsNullOrEmpty(actualAsmName)) continue;
+
+                existingAsmNames.Add(actualAsmName);
+
+                // Filtros de exclusão (Testes e o próprio Plugin)
                 bool isTestAssembly = content.Contains("TestAssemblies") 
                                       || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0
-                                      || asmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
-                                      || (config.PlayModeTestAssembly != null && asmName.Equals(config.PlayModeTestAssembly.name, StringComparison.OrdinalIgnoreCase))
-                                      || (config.EditorTestAssembly != null && asmName.Equals(config.EditorTestAssembly.name, StringComparison.OrdinalIgnoreCase));
+                                      || actualAsmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
+                                      || (config.PlayModeTestAssembly != null && actualAsmName.Equals(config.PlayModeTestAssembly.name, StringComparison.OrdinalIgnoreCase))
+                                      || (config.EditorTestAssembly != null && actualAsmName.Equals(config.EditorTestAssembly.name, StringComparison.OrdinalIgnoreCase));
 
                 bool isPluginAssembly = asmPath.IndexOf("LaundryNDishes", StringComparison.OrdinalIgnoreCase) >= 0;
 
+                // Adiciona apenas referências únicas
                 if (!isTestAssembly && !isPluginAssembly)
                 {
-                    referencesList.Add($"\"{asmName}\"");
+                    if (addedReferences.Add(actualAsmName))
+                    {
+                        referencesList.Add($"\"{actualAsmName}\"");
+                    }
                 }
             }
 
@@ -427,6 +449,9 @@ namespace LaundryNDishes.UI
                 rootAsmPath = $"Assets/{uniqueName}.asmdef";
                 counter++;
             }
+
+            // Impede auto-referência
+            referencesList.Remove($"\"{uniqueName}\"");
 
             string gameReferencesJson = referencesList.Count > 0 ? string.Join(",\n        ", referencesList) : "";
             
