@@ -41,12 +41,23 @@ namespace LaundryNDishes.UI
 
             foreach (var obj in Selection.objects)
             {
+                if (obj == null) continue;
+
                 // 1. Arquivo de código C# (.cs)
                 if (obj is MonoScript script)
                 {
                     scripts.Add(script);
                 }
-                // 2. Prefab da janela Project ou GameObject da Hierarchy
+                // 2. Asset de ScriptableObject
+                else if (obj is ScriptableObject so)
+                {
+                    var monoScript = MonoScript.FromScriptableObject(so);
+                    if (monoScript != null)
+                    {
+                        scripts.Add(monoScript);
+                    }
+                }
+                // 3. Prefab da janela Project ou GameObject da Hierarchy
                 else if (obj is GameObject go)
                 {
                     var monoBehaviours = go.GetComponentsInChildren<MonoBehaviour>(true);
@@ -72,9 +83,14 @@ namespace LaundryNDishes.UI
 
             foreach (var obj in Selection.objects)
             {
+                if (obj == null) continue;
+
                 // Valida se é um arquivo C# (.cs)
                 if (obj is MonoScript) return true;
                 
+                // Valida se é um ScriptableObject com script de origem válido
+                if (obj is ScriptableObject so && MonoScript.FromScriptableObject(so) != null) return true;
+
                 // Valida se é um Prefab (.prefab) ou GameObject da Cena
                 if (obj is GameObject go)
                 {

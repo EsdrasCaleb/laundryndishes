@@ -567,22 +567,25 @@ namespace LaundryNDishes.UI
             string finalName = baseName.Equals("Tests", StringComparison.OrdinalIgnoreCase) ? "LnD.Tests" : $"{baseName}.Tests";
             if (isEditor) finalName += ".Editor";
 
-            string includePlatforms = isEditor ? "\"Editor\"" : "";
-            string referencesJson = "";
-            if (!string.IsNullOrEmpty(mainAsmName))
+            var jsonEntries = new List<string>
             {
-                referencesJson = $",\n    \"references\": [\n        \"{mainAsmName}\"\n    ]";
+                $"  \"name\": \"{finalName}\"",
+                "  \"optionalUnityReferences\": [\n    \"TestAssemblies\"\n  ]"
+            };
+
+            // Adiciona restrição de plataforma exclusivamente para assemblies de Editor
+            if (isEditor)
+            {
+                jsonEntries.Add("  \"includePlatforms\": [\n    \"Editor\"\n  ]");
             }
 
-            string asmdefContent = $@"{{
-    ""name"": ""{finalName}"",
-    ""optionalUnityReferences"": [
-        ""TestAssemblies""
-    ],
-    ""includePlatforms"": [
-        {includePlatforms}
-    ]{referencesJson}
-}}";
+            // Adiciona a referência do assembly principal do jogo, caso informada
+            if (!string.IsNullOrEmpty(mainAsmName))
+            {
+                jsonEntries.Add($"  \"references\": [\n    \"{mainAsmName}\"\n  ]");
+            }
+
+            string asmdefContent = "{\n" + string.Join(",\n", jsonEntries) + "\n}";
 
             File.WriteAllText(Path.Combine(folderPath, $"{finalName}.asmdef"), asmdefContent);
         }
