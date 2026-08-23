@@ -1,4 +1,4 @@
 namespace LaundryNDishes.Core
 {
-    public enum TestType { Uniti, Behavior, Integration, Unitieditor, Scriptable, Prefab, Scene }
+    public enum TestType { Unitiplayer, Behavior, Integration, Unitieditor, Scriptable, Prefab, Scene }
 }

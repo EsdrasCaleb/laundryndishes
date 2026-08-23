@@ -3,6 +3,7 @@ using UnityEngine;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using LaundryNDishes.Core;
@@ -282,6 +283,7 @@ namespace LaundryNDishes.UI
 
         private async void RunSequentialGeneration(List<SelectableMethod> methodsToGenerate, ScriptTabData currentTab)
         {
+       
             if (!methodsToGenerate.Any())
             {
                 _statusMessage = "Nenhum método válido selecionado.";
@@ -315,6 +317,7 @@ namespace LaundryNDishes.UI
 
                     var methodInfo = methodsToGenerate[i];
                     _statusMessage = $"({i + 1}/{methodsToGenerate.Count}) Gerando teste para: {methodInfo.Name} [{methodInfo.Type}]...";
+
                     Repaint();
                     
                     await generator.Generate(currentTab.TargetScript, methodInfo.Name, methodInfo.Type, null, _cts.Token);
@@ -385,7 +388,7 @@ namespace LaundryNDishes.UI
         {
             tab.Methods.Clear();
             if (tab.TargetScript == null) return;
-            
+    
             var scriptClass = tab.TargetScript.GetClass();
             if (scriptClass == null) return;
 
@@ -397,18 +400,21 @@ namespace LaundryNDishes.UI
 
             if (!isMonoBehaviour)
             {
+                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        
                 var allEligibleMethods = unitMethods.Concat(behaviorMethods)
                     .Where(methodName => 
                     {
-                        var methodInfo = scriptClass.GetMethod(methodName, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static);
+                        var methodInfo = scriptClass.GetMethod(methodName, flags);
                         return methodInfo != null && !methodInfo.IsAbstract;
                     })
+                    .Distinct()
                     .ToList();
 
                 foreach (var method in allEligibleMethods)
                 {
                     bool exists = activeDb != null && activeDb.HasTestForMethod(tab.TargetScript, method);
-                    tab.Methods.Add(new SelectableMethod(method, TestType.Uniti, exists));
+                    tab.Methods.Add(new SelectableMethod(method, TestType.Unitieditor, exists));
                 }
             }
             else
@@ -416,7 +422,7 @@ namespace LaundryNDishes.UI
                 foreach (var method in unitMethods)
                 {
                     bool exists = activeDb != null && activeDb.HasTestForMethod(tab.TargetScript, method);
-                    tab.Methods.Add(new SelectableMethod(method, TestType.Uniti, exists));
+                    tab.Methods.Add(new SelectableMethod(method, TestType.Unitiplayer, exists));
                 }
 
                 foreach (var method in behaviorMethods)

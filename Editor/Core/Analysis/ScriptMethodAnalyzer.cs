@@ -50,10 +50,7 @@ namespace LaundryNDishes.Core // Ajuste para o namespace correto do seu projeto
             // Áudio
             "OnAudioFilterRead"
         };
-
-        /// <summary>
-        /// Analisa um tipo e separa seus métodos em "Unitários" (lógica pura) e "Comportamentais" (ciclo de vida Unity).
-        /// </summary>
+        
         public static (List<string> UnitMethods, List<string> BehaviorMethods) CategorizeMethods(Type scriptClass)
         {
             var unitMethods = new List<string>();
@@ -62,30 +59,37 @@ namespace LaundryNDishes.Core // Ajuste para o namespace correto do seu projeto
             if (scriptClass == null) 
                 return (unitMethods, behaviorMethods);
 
-            // 1. Extrai métodos unitários
-            // Pegamos métodos base do MonoBehaviour (como Invoke, StartCoroutine) para ignorar
-            var monoBehaviourMethods = new HashSet<string>(typeof(MonoBehaviour).GetMethods().Select(m => m.Name));
-            
-            var publicMethods = scriptClass.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .Where(m => !m.IsSpecialName && !m.IsAbstract && !monoBehaviourMethods.Contains(m.Name));
+            // Métodos nativos do MonoBehaviour e System.Object para ignorar
+            var ignoredMethods = new HashSet<string>(typeof(MonoBehaviour).GetMethods().Select(m => m.Name));
+            foreach (var m in typeof(object).GetMethods())
+            {
+                ignoredMethods.Add(m.Name);
+            }
+
+            // INCLUÍDO: BindingFlags.Static para suportar classes e métodos estáticos
+            var flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+            var publicMethods = scriptClass.GetMethods(flags)
+                .Where(m => !m.IsSpecialName && !m.IsAbstract && !ignoredMethods.Contains(m.Name));
 
             foreach (var method in publicMethods)
             {
-                // Uma melhoria: Evita que um método "Start" público acabe na lista de testes unitários
                 if (UnityLifecycleMethods.Contains(method.Name)) continue; 
-        
                 unitMethods.Add(method.Name);
             }
 
-            // 2. Extrai métodos comportamentais (mesmo que sejam privados, o Unity os chama por "magia")
-            var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-    
-            foreach (var lifecycleMethod in UnityLifecycleMethods)
+            // Extrai métodos de ciclo de vida do Unity apenas se a classe herdar de MonoBehaviour
+            if (scriptClass.IsSubclassOf(typeof(MonoBehaviour)))
             {
-                var methodInfo = scriptClass.GetMethod(lifecycleMethod, flags);
-                if (methodInfo != null && !methodInfo.IsAbstract)
+                var lifecycleFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
+                foreach (var lifecycleMethod in UnityLifecycleMethods)
                 {
-                    behaviorMethods.Add(lifecycleMethod);
+                    var methodInfo = scriptClass.GetMethod(lifecycleMethod, lifecycleFlags);
+                    if (methodInfo != null && !methodInfo.IsAbstract)
+                    {
+                        behaviorMethods.Add(lifecycleMethod);
+                    }
                 }
             }
 

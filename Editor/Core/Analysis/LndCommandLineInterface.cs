@@ -41,7 +41,7 @@ namespace LaundryNDishes.Core
                 }
 
                 // 3. Define o PromptType (Padrão: Uniti)
-                TestType testType = TestType.Uniti;
+                TestType testType = TestType.Unitiplayer;
                 if (!string.IsNullOrEmpty(promptTypeStr) && Enum.TryParse(promptTypeStr, true, out TestType parsedType))
                 {
                     testType = parsedType;
@@ -241,7 +241,7 @@ namespace LaundryNDishes.Core
                         foreach (var method in unitMethods)
                         {
                             Debug.Log($"   -> [Uniti] Gerando teste para: {method}");
-                            await generator.Generate(script, method, TestType.Uniti, csvPath);
+                            await generator.Generate(script, method, TestType.Unitiplayer, csvPath);
                         }
                     }
                     else
