@@ -1,6 +1,4 @@
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -15,11 +13,12 @@ namespace LaundryNDishes.UI
         [MenuItem(GAMEOBJECT_MENU_PATH, false, 10)]
         private static void OpenTestGeneratorHub()
         {
-            HashSet<MonoScript> extractedScripts = ExtractScriptsFromSelection();
+            // Agora extraímos tanto o script quanto o GameObject associado (se houver)
+            List<(MonoScript script, GameObject sourceGo)> extractedData = ExtractScriptsWithContext();
             
-            if (extractedScripts.Count > 0)
+            if (extractedData.Count > 0)
             {
-                TestGeneratorHubWindow.OpenWindow(extractedScripts.ToList());
+                TestGeneratorHubWindow.OpenWindow(extractedData);
             }
             else
             {
@@ -34,27 +33,30 @@ namespace LaundryNDishes.UI
             return HasValidScriptInSelection();
         }
 
-        private static HashSet<MonoScript> ExtractScriptsFromSelection()
+        // Retorna uma lista de tuplas contendo o Script e o GameObject (contexto)
+        private static List<(MonoScript script, GameObject sourceGo)> ExtractScriptsWithContext()
         {
-            var scripts = new HashSet<MonoScript>();
-            if (Selection.objects == null) return scripts;
+            var result = new List<(MonoScript script, GameObject sourceGo)>();
+            var seenScripts = new HashSet<MonoScript>(); // Para evitar abas duplicadas do mesmo script
+
+            if (Selection.objects == null) return result;
 
             foreach (var obj in Selection.objects)
             {
                 if (obj == null) continue;
 
-                // 1. Arquivo de código C# (.cs)
+                // 1. Arquivo de código C# (.cs) puro selecionado na aba Project
                 if (obj is MonoScript script)
                 {
-                    scripts.Add(script);
+                    if (seenScripts.Add(script)) result.Add((script, null));
                 }
                 // 2. Asset de ScriptableObject
                 else if (obj is ScriptableObject so)
                 {
                     var monoScript = MonoScript.FromScriptableObject(so);
-                    if (monoScript != null)
+                    if (monoScript != null && seenScripts.Add(monoScript))
                     {
-                        scripts.Add(monoScript);
+                        result.Add((monoScript, null));
                     }
                 }
                 // 3. Prefab da janela Project ou GameObject da Hierarchy
@@ -66,51 +68,35 @@ namespace LaundryNDishes.UI
                         if (mb == null) continue;
                         
                         var monoScript = MonoScript.FromMonoBehaviour(mb);
-                        if (monoScript != null)
+                        if (monoScript != null && seenScripts.Add(monoScript))
                         {
-                            scripts.Add(monoScript);
+                            // AQUI ESTÁ O SEGREDO: Passamos o mb.gameObject para saber exatamente a qual objeto o script pertence!
+                            result.Add((monoScript, mb.gameObject));
                         }
                     }
                 }
             }
 
-            return scripts;
+            return result;
         }
 
         private static bool HasValidScriptInSelection()
         {
+            // ... Mantenha o seu código original de validação aqui (já está correto) ...
             if (Selection.objects == null || Selection.objects.Length == 0) return false;
-
             foreach (var obj in Selection.objects)
             {
                 if (obj == null) continue;
-
-                // Valida se é um arquivo C# (.cs)
                 if (obj is MonoScript) return true;
-                
-                // Valida se é um ScriptableObject com script de origem válido
                 if (obj is ScriptableObject so && MonoScript.FromScriptableObject(so) != null) return true;
-
-                // Valida se é um Prefab (.prefab) ou GameObject da Cena
                 if (obj is GameObject go)
                 {
                     string path = AssetDatabase.GetAssetPath(go);
-                    
-                    // Se for um arquivo .prefab no Project
-                    if (!string.IsNullOrEmpty(path) && path.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
-
-                    // Se for um GameObject na Hierarchy/Cena com MonoBehaviours
+                    if (!string.IsNullOrEmpty(path) && path.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase)) return true;
                     var mb = go.GetComponentInChildren<MonoBehaviour>(true);
-                    if (mb != null && MonoScript.FromMonoBehaviour(mb) != null)
-                    {
-                        return true;
-                    }
+                    if (mb != null && MonoScript.FromMonoBehaviour(mb) != null) return true;
                 }
             }
-
             return false;
         }
     }

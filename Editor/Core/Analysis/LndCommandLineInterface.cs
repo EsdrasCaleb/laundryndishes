@@ -1,10 +1,13 @@
 using UnityEditor;
 using UnityEngine;
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.IO;
 using System.Text;
+using System.Threading;
 using UnityEditor.Compilation;
+using System.Linq;
 
 
 namespace LaundryNDishes.Core
@@ -18,20 +21,17 @@ namespace LaundryNDishes.Core
             {
                 Debug.Log("[LnD CLI] Iniciando processo via linha de comando...");
 
-                // 1. Lemos os argumentos que você passou no terminal
                 string targetScriptPath = GetArgValue("-script");
-                string extra = GetArgValue("-method");
+                string targetMethodName = GetArgValue("-method");
                 string promptTypeStr = GetArgValue("-type");
 
-                // Validação básica
-                if (string.IsNullOrEmpty(targetScriptPath) || string.IsNullOrEmpty(extra))
+                if (string.IsNullOrEmpty(targetScriptPath) || string.IsNullOrEmpty(targetMethodName))
                 {
                     Debug.LogError("[LnD CLI] ERRO: Faltam argumentos! Certifique-se de usar: -script <caminho> -method <nome_do_metodo>");
-                    EditorApplication.Exit(1); // Exit 1 indica erro para o terminal
+                    EditorApplication.Exit(1);
                     return;
                 }
 
-                // 2. Carrega o script da Unity usando o caminho passado (ex: Assets/Scripts/Player.cs)
                 MonoScript targetScript = AssetDatabase.LoadAssetAtPath<MonoScript>(targetScriptPath);
                 if (targetScript == null)
                 {
@@ -40,40 +40,35 @@ namespace LaundryNDishes.Core
                     return;
                 }
 
-                // 3. Define o PromptType (Padrão: Uniti)
-                TestType testType = TestType.Unitiplayer;
-                if (!string.IsNullOrEmpty(promptTypeStr) && Enum.TryParse(promptTypeStr, true, out TestType parsedType))
-                {
-                    testType = parsedType;
-                }
-
-                // 4. Inicializa o gerador
                 var config = LnDConfig.instance;
                 var llmService = config.GetCurrentService();
                 var generator = new UnitTestGenerator(llmService, config);
 
-                // ... (código anterior igual até a linha do generator.Generate)
+                string scriptGuid = AssetDatabase.AssetPathToGUID(targetScriptPath);
+                
+                // Simulação da busca das dependências exatas no YAML (Adapte seu BuildYamlUsageMap para retornar a classe acima)
+                var usageMap = BuildYamlUsageMap(new[] { scriptGuid });
+                usageMap.TryGetValue(scriptGuid, out ScriptUsageData usages);
 
-                Debug.Log($"[LnD CLI] Gerando teste para o script: {targetScript.name} | Método: {extra} | Tipo: {testType}");
+                Debug.Log($"[LnD CLI] Gerando bateria de testes granulares para: {targetScript.name} | Método: {targetMethodName}");
 
-                // INICIA a tarefa, mas NÃO usa GetAwaiter().GetResult()
-                var genTask = generator.Generate(targetScript, extra, testType);
+                // INICIA a tarefa assíncrona que vai gerar todos os contextos sequencialmente
+                var genTask = GenerateGranularTestsAsync(generator, targetScript, targetMethodName, usages);
 
                 // Inscreve um "checador" no loop do Unity Editor
                 EditorApplication.update += () =>
                 {
-                    // Fica checando a cada frame se a tarefa já terminou
                     if (genTask.IsCompleted)
                     {
                         if (genTask.IsFaulted)
                         {
                             Debug.LogError($"[LnD CLI] ERRO FATAL: {genTask.Exception?.GetBaseException().Message}");
-                            EditorApplication.Exit(1); // Sai com erro
+                            EditorApplication.Exit(1);
                         }
                         else
                         {
-                            Debug.Log("[LnD CLI] Processo finalizado com sucesso!");
-                            EditorApplication.Exit(0); // Sai com sucesso
+                            Debug.Log("[LnD CLI] Processo completo finalizado com sucesso!");
+                            EditorApplication.Exit(0);
                         }
                     }
                 };
@@ -82,6 +77,82 @@ namespace LaundryNDishes.Core
             {
                 Debug.LogError($"[LnD CLI] ERRO FATAL NA EXECUÇÃO: {ex.Message}\n{ex.StackTrace}");
                 EditorApplication.Exit(1);
+            }
+        }
+        
+        private static async Task GenerateGranularTestsAsync(
+            UnitTestGenerator generator, 
+            MonoScript script, 
+            string targetMethod, 
+            ScriptUsageData usages,
+            string csvPath = null,
+            CancellationToken cancellationToken = default)
+        {
+            Type scriptType = script.GetClass();
+            bool isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(scriptType);
+            
+            // Descobre se é ciclo de vida (Awake, Start, etc)
+            bool isLifecycle = isMonoBehaviour && (targetMethod == "Awake" || targetMethod == "Start" || targetMethod == "Update"); 
+
+            // ---------------------------------------------------------
+            // TESTE 1: BASE / PURO / MOCKADO
+            // ---------------------------------------------------------
+            Debug.Log($"[LnD CLI] -> Gerando Teste Base (Sem contexto de cena) para: {targetMethod} (Lifecycle: {isLifecycle})");
+            var baseContext = new PromptContextData
+            {
+                SutClass = script.text,
+                TargetMethod = targetMethod,
+                IsPureCSharp = !isMonoBehaviour, // Se for puro, a IA não vai usar GameObjects
+                IsUnityLifecycle = isLifecycle,
+                AssociatedPrefab = "",
+                AssociatedScene = "",
+                AssociatedObject = ""
+            };
+            
+            await generator.Generate(script, baseContext, csvPath, cancellationToken);
+
+            // Se for C# puro (ex: não herda de MonoBehaviour), não existe Prefab ou Cena associada, então paramos aqui.
+            if (!isMonoBehaviour) return;
+
+            // ---------------------------------------------------------
+            // TESTE 2: GRANULARIDADE DE PREFAB (Um para cada!)
+            // ---------------------------------------------------------
+            if (usages != null)
+            {
+                foreach (var prefabUsage in usages.Prefabs)
+                {
+                    Debug.Log($"[LnD CLI] -> Gerando Teste de Integração (Prefab: {prefabUsage.AssetName}) para: {targetMethod}");
+                    var prefabContext = new PromptContextData
+                    {
+                        SutClass = script.text,
+                        TargetMethod = targetMethod,
+                        IsPureCSharp = false,
+                        IsUnityLifecycle = isLifecycle,
+                        AssociatedPrefab = prefabUsage.AssetName,
+                        AssociatedScene = "", // Vazio, pois estamos testando o Prefab isolado
+                        AssociatedObject = prefabUsage.ObjectName
+                    };
+                    await generator.Generate(script, prefabContext, csvPath, cancellationToken);
+                }
+
+                // ---------------------------------------------------------
+                // TESTE 3: GRANULARIDADE DE CENA (Um para cada!)
+                // ---------------------------------------------------------
+                foreach (var sceneUsage in usages.Scenes)
+                {
+                    Debug.Log($"[LnD CLI] -> Gerando Teste de Integração (Cena: {sceneUsage.AssetName}) para: {targetMethod}");
+                    var sceneContext = new PromptContextData
+                    {
+                        SutClass = script.text,
+                        TargetMethod = targetMethod,
+                        IsPureCSharp = false,
+                        IsUnityLifecycle = isLifecycle,
+                        AssociatedPrefab = "", // Vazio, pois estamos testando a Cena real
+                        AssociatedScene = sceneUsage.AssetName,
+                        AssociatedObject = sceneUsage.ObjectName
+                    };
+                    await generator.Generate(script, sceneContext, csvPath, cancellationToken);
+                }
             }
         }
 
@@ -105,6 +176,9 @@ namespace LaundryNDishes.Core
                     EditorApplication.Exit(1);
                     return;
                 }
+                
+                AssetDatabase.DisallowAutoRefresh();
+                EditorApplication.LockReloadAssemblies();
 
                 // Iniciamos o processo principal em background
                 var batchTask = RunBatchGenerationAsync(folderPath, csvPath);
@@ -133,11 +207,15 @@ namespace LaundryNDishes.Core
                 EditorApplication.Exit(1);
             }
         }
+        
+        public class ScriptUsageData
+        {
+            // Guarda a relação exata: (Nome do Asset, Nome do GameObject)
+            public List<(string AssetName, string ObjectName)> Prefabs = new List<(string, string)>();
+            public List<(string AssetName, string ObjectName)> Scenes = new List<(string, string)>();
+        }
 
-        /// <summary>
-        /// Lógica assíncrona que varre a pasta e aciona a IA.
-        /// </summary>
-        private static async Task RunBatchGenerationAsync(string folderPath, string csvPath = null)
+        public static async Task RunBatchGenerationAsync(string folderPath, string csvPath = null, CancellationToken cancellationToken = default)
         {
             var config = LnDConfig.instance;
             var llmService = config.GetCurrentService();
@@ -145,32 +223,37 @@ namespace LaundryNDishes.Core
 
             if (!string.IsNullOrEmpty(csvPath) && !File.Exists(csvPath))
             {
-                File.WriteAllText(csvPath, "SUTClass,SUTMethod,TestType,TestFile,NumberOfCorrections,Attempts,TimeToGenerate(ms),Status\n");
+                File.WriteAllText(csvPath, "SUTClass,SUTMethod,IsPureCSharp,IsUnityLifecycle,TestFile,NumberOfCorrections,Attempts,TimeToGenerate(ms),Status\n");
             }
-            // BLOQUEIA A RECOMPILAÇÃO: Impede a Unity de travar durante o loop ao criar novos arquivos
+            
+            // BLOQUEIA A RECOMPILAÇÃO: Impede a Unity de travar durante o loop
             EditorApplication.LockReloadAssemblies();
 
             try
             {
-                // Busca todos os scripts dentro da pasta informada
-                string[] guids = AssetDatabase.FindAssets("t:MonoScript", new[] { folderPath });
+                string[] scriptGuids = AssetDatabase.FindAssets("t:MonoScript", new[] { folderPath });
+                int totalScripts = scriptGuids.Length;
+                
+                Debug.Log("[LnD CLI] Escaneando Cenas e Prefabs para encontrar os Objetos... (Isso é rápido!)");
+                var usageMap = BuildYamlUsageMap(scriptGuids);
+                Debug.Log("[LnD CLI] Escaneamento concluído!");
 
-                int totalScripts = guids.Length;
                 int currentScriptIndex = 0;
 
-                foreach (string guid in guids)
+                foreach (string guid in scriptGuids)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     currentScriptIndex++;
-
+                    
                     string assetPath = AssetDatabase.GUIDToAssetPath(guid);
                     MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(assetPath);
                     if (script == null) continue;
 
                     Type scriptType = script.GetClass();
-                    if (scriptType == null) continue; // Pode ser uma interface ou enum
+                    if (scriptType == null) continue;
+
                     bool isTestScript = false;
 
-                    
                     // MODO PRO: Filtragem por nome de Assembly (.asmdef)
                     string scriptAssemblyFile = CompilationPipeline.GetAssemblyNameFromScriptPath(assetPath);
                     bool isPlayModeTest = config.PlayModeTestAssembly != null && scriptAssemblyFile == config.PlayModeTestAssembly.name + ".dll";
@@ -179,89 +262,174 @@ namespace LaundryNDishes.Core
                     if (isPlayModeTest || isEditModeTest)
                     {
                         isTestScript = true;
-                        Debug.Log($"[LnD CLI] Pulando {script.name} - É um script de teste (Verificação por Assembly).");
+                        Debug.Log($"[LnD CLI] Pulando {script.name} - É um script de teste (Asmdef).");
                     }
 
-                    // Bônus de Segurança antigo (pelo caminho das pastas dos asmdefs)
+                    // Bônus de Segurança (Pastas)
                     if (!isTestScript)
                     {
                         if (config.PlayModeTestAssembly != null)
                         {
                             string playModePath = AssetDatabase.GetAssetPath(config.PlayModeTestAssembly);
-                            if (!string.IsNullOrEmpty(playModePath))
-                            {
-                                string playModeDir = Path.GetDirectoryName(playModePath).Replace("\\", "/");
-                                if (assetPath.StartsWith(playModeDir)) isTestScript = true;
-                            }
+                            if (!string.IsNullOrEmpty(playModePath) && assetPath.StartsWith(Path.GetDirectoryName(playModePath).Replace("\\", "/")))
+                                isTestScript = true;
                         }
 
                         if (config.EditorTestAssembly != null && !isTestScript)
                         {
                             string editorPath = AssetDatabase.GetAssetPath(config.EditorTestAssembly);
-                            if (!string.IsNullOrEmpty(editorPath))
-                            {
-                                string editorDir = Path.GetDirectoryName(editorPath).Replace("\\", "/");
-                                if (assetPath.StartsWith(editorDir)) isTestScript = true;
-                            }
-                        }
-                        
-                        if (isTestScript)
-                        {
-                            Debug.Log($"[LnD CLI] Pulando {script.name} - Script está dentro do diretório do Assembly de testes.");
+                            if (!string.IsNullOrEmpty(editorPath) && assetPath.StartsWith(Path.GetDirectoryName(editorPath).Replace("\\", "/")))
+                                isTestScript = true;
                         }
                     }
-                    
-                   
 
-                    // Se a checagem (seja por Asmdef ou Pasta) acusou que é um teste, pula o script
                     if (isTestScript) continue;
 
-                    bool isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(scriptType);
-
-                    // Usa a classe utilitária que criamos antes para extrair os métodos!
-                    var (unitMethods, behaviorMethods) = ScriptMethodAnalyzer.CategorizeMethods(scriptType);
-
                     float progressPercentage = ((float)currentScriptIndex / totalScripts) * 100f;
-                    int filledBars = (int)(progressPercentage / 5f); // 20 barrinhas no total (100 / 5)
+                    int filledBars = (int)(progressPercentage / 5f);
                     string progressBar = new string('#', filledBars).PadRight(20, '-');
 
                     Debug.Log($"\n[LnD CLI] PROGRESSO: [{progressBar}] {progressPercentage:F1}% ({currentScriptIndex}/{totalScripts})");
-                    Debug.Log($"[LnD CLI] Analisando Script: {script.name} | É MonoBehaviour? {isMonoBehaviour}");
 
-                    if (isMonoBehaviour)
-                    {
-                        // 1. Gera os testes do ciclo de vida da Unity (Behavior)
-                        foreach (var method in behaviorMethods)
-                        {
-                            Debug.Log($"   -> [Behavior] Gerando teste para: {method}");
-                            await generator.Generate(script, method, TestType.Behavior, csvPath);
-                        }
+                    var (unitMethods, behaviorMethods) = ScriptMethodAnalyzer.CategorizeMethods(scriptType);
+                    usageMap.TryGetValue(guid, out var usages);
 
-                        // 2. Gera os testes de lógica pura do MonoBehaviour (Uniti)
-                        foreach (var method in unitMethods)
-                        {
-                            Debug.Log($"   -> [Uniti] Gerando teste para: {method}");
-                            await generator.Generate(script, method, TestType.Unitiplayer, csvPath);
-                        }
-                    }
-                    else
+                    // Agrupa todos os métodos encontrados para iterar e gerar com a arquitetura unificada
+                    var allMethods = new List<string>();
+                    allMethods.AddRange(behaviorMethods);
+                    allMethods.AddRange(unitMethods);
+
+                    foreach (var method in allMethods)
                     {
-                        // 3. É um C# puro: Gera os testes de EditMode (Unitieditor)
-                        foreach (var method in unitMethods)
-                        {
-                            Debug.Log($"   -> [Unitieditor] Gerando teste para: {method}");
-                            await generator.Generate(script, method, TestType.Unitieditor, csvPath);
-                        }
+                        await GenerateGranularTestsAsync(generator, script, method, usages, csvPath, cancellationToken);
                     }
                 }
             }
             finally
             {
-                // LIBERA A RECOMPILAÇÃO: Agora que tudo acabou, a Unity pode processar os novos .cs
                 EditorApplication.UnlockReloadAssemblies();
                 AssetDatabase.Refresh();
                 Debug.Log("[LnD CLI] Todos os testes gerados. Recompilando banco de assets...");
             }
+        }
+
+        /// <summary>
+        /// Lê Cenas e Prefabs como texto (YAML) para mapear quais GameObjects possuem quais Scripts.
+        /// Alta performance (não carrega os assets na memória da Unity).
+        /// </summary>
+        private static Dictionary<string, ScriptUsageData> BuildYamlUsageMap(string[] targetScriptGuids)
+        {
+            var map = new Dictionary<string, ScriptUsageData>();
+            var targetGuidSet = new HashSet<string>(targetScriptGuids);
+
+            // Busca Prefabs e Cenas
+            string[] assetGuids = AssetDatabase.FindAssets("t:Prefab t:Scene");
+
+            foreach (var assetGuid in assetGuids)
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(assetGuid);
+                string assetName = Path.GetFileNameWithoutExtension(assetPath);
+                bool isScene = assetPath.EndsWith(".unity");
+
+                try
+                {
+                    // Dicionários locais para mapear os dados ANTES de resolvê-los
+                    var gameObjectNames = new Dictionary<string, string>(); // FileID -> Nome do GameObject
+                    var scriptUsagesInFile = new List<(string goRefId, string scriptGuid)>(); // Ligações encontradas
+
+                    string currentFileId = null;
+                    string currentBlockType = null;
+                    string currentGoRefId = null; 
+
+                    foreach (var line in File.ReadLines(assetPath))
+                    {
+                        // Detecta o início de um novo bloco (ex: --- !u!1 &12345)
+                        if (line.StartsWith("--- !u!"))
+                        {
+                            int idIndex = line.IndexOf('&');
+                            if (idIndex != -1) currentFileId = line.Substring(idIndex + 1).Trim();
+                            
+                            currentBlockType = null;
+                            currentGoRefId = null;
+                            continue;
+                        }
+
+                        // Identifica o tipo do bloco (GameObject:, MonoBehaviour:, etc)
+                        if (currentBlockType == null && line.EndsWith(":") && !line.StartsWith(" "))
+                        {
+                            currentBlockType = line.TrimEnd(':');
+                            continue;
+                        }
+
+                        // Coleta o nome do GameObject
+                        if (currentBlockType == "GameObject")
+                        {
+                            if (line.StartsWith("  m_Name:"))
+                            {
+                                string goName = line.Substring(9).Trim();
+                                if (currentFileId != null) gameObjectNames[currentFileId] = goName;
+                            }
+                        }
+                        // Coleta as referências do MonoBehaviour
+                        else if (currentBlockType == "MonoBehaviour")
+                        {
+                            if (line.StartsWith("  m_GameObject:"))
+                            {
+                                int start = line.IndexOf("fileID: ") + 8;
+                                int end = line.IndexOf('}', start);
+                                if (start > 7 && end > start) currentGoRefId = line.Substring(start, end - start);
+                            }
+                            else if (line.StartsWith("  m_Script:"))
+                            {
+                                int guidStart = line.IndexOf("guid: ");
+                                if (guidStart != -1)
+                                {
+                                    guidStart += 6;
+                                    int guidEnd = line.IndexOf(',', guidStart);
+                                    if (guidEnd == -1) guidEnd = line.IndexOf('}', guidStart);
+                                    
+                                    if (guidEnd > guidStart)
+                                    {
+                                        string scriptGuid = line.Substring(guidStart, guidEnd - guidStart).Trim();
+
+                                        // Se for um script de interesse, salvamos a intenção de uso para resolver no final
+                                        if (targetGuidSet.Contains(scriptGuid) && currentGoRefId != null)
+                                        {
+                                            scriptUsagesInFile.Add((currentGoRefId, scriptGuid));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- FIM DA LEITURA DO ARQUIVO ---
+                    // Agora resolvemos as dependências com o mapeamento completo do arquivo
+                    foreach (var usage in scriptUsagesInFile)
+                    {
+                        string scriptGuid = usage.scriptGuid;
+                        string goRefId = usage.goRefId;
+
+                        if (!map.ContainsKey(scriptGuid)) 
+                            map[scriptGuid] = new ScriptUsageData();
+    
+                        // Pega o nome do objeto, ou usa o ID como fallback
+                        string objName = gameObjectNames.TryGetValue(goRefId, out string foundName) ? foundName : $"ID_{goRefId}";
+
+                        // Adiciona a Tupla completa (AssetName, ObjectName) na lista correspondente
+                        if (isScene) 
+                            map[scriptGuid].Scenes.Add((assetName, objName));
+                        else 
+                            map[scriptGuid].Prefabs.Add((assetName, objName));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Ignora arquivos corrompidos silenciosamente
+                }
+            }
+
+            return map;
         }
 
         // Helper para ler argumentos do terminal

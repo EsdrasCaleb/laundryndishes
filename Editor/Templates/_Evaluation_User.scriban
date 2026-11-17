@@ -1,0 +1,17 @@
+Review the following Test Suite generated for the method {{ target_method }} in the class {{ sut_class }}.
+
+TARGET INTENTION:
+{{ intention }}
+
+{{ if current_test_case && !string.is_empty current_test_case }}
+SPECIFIC TEST CASE:
+{{ current_test_case }}
+{{ end }}
+
+CURRENT TEST SUITE CODE:
+```csharp
+{{ code }}
+```
+Analyze the code. Are there any missing edge cases, assertions, or improper setups based on the target intention?
+If it requires improvements, list the exact actionable steps.
+If it is completely fine as is, output exactly: NO_IMPROVEMENT_NEEDED

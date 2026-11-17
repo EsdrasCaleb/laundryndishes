@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using JetBrains.Annotations;
 using LaundryNDishes.Core;
 
 namespace LaundryNDishes.UI
@@ -16,13 +17,13 @@ namespace LaundryNDishes.UI
         {
             public string Name;
             public bool IsSelected;
-            public TestType Type;
+            public PromptContextData Data;
             public bool HasExistingTest;
 
-            public SelectableMethod(string name, TestType type, bool hasExistingTest)
+            public SelectableMethod(string name, PromptContextData data, bool hasExistingTest)
             {
                 Name = name;
-                Type = type;
+                Data = data;
                 HasExistingTest = hasExistingTest;
                 IsSelected = false;
             }
@@ -32,6 +33,9 @@ namespace LaundryNDishes.UI
         private class ScriptTabData
         {
             public MonoScript TargetScript;
+            [CanBeNull] public string objectName;
+            [CanBeNull] public string scenePath;
+            [CanBeNull] public string prefabPath; // Novo campo
             public List<SelectableMethod> Methods = new List<SelectableMethod>();
             public Vector2 ScrollPosition;
         }
@@ -49,13 +53,29 @@ namespace LaundryNDishes.UI
         private readonly List<string> _generationLogs = new List<string>();
         private Vector2 _logScrollPosition;
         
-        public static void OpenWindow(List<MonoScript> targetScripts)
+        public static void OpenWindow(List<(MonoScript script, GameObject sourceGo)> targetData)
         {
             var window = GetWindow<TestGeneratorHubWindow>("Test Generator Hub");
-    
-            // Configura a janela para carregar e listar todos os scripts recebidos na interface
-            window.InitializeWithScripts(targetScripts); 
+            window.InitializeWithContext(targetData); 
             window.Show();
+        }
+        
+        public void InitializeWithContext(List<(MonoScript script, GameObject sourceGo)> targetData)
+        {
+            _tabs.Clear();
+            _currentTabIdx = 0;
+
+            if (targetData != null)
+            {
+                foreach (var data in targetData)
+                {
+                    if (data.script != null && !_tabs.Any(t => t.TargetScript == data.script))
+                    {
+                        AddTabForScript(data.script, data.sourceGo);
+                    }
+                }
+            }
+            UpdateTitle();
         }
 
         /// <summary>
@@ -111,16 +131,49 @@ namespace LaundryNDishes.UI
                     var script = MonoScript.FromMonoBehaviour(comp);
                     if (script != null && !_tabs.Any(t => t.TargetScript == script))
                     {
-                        AddTabForScript(script);
+                        AddTabForScript(script,go);
                     }
                 }
             }
             UpdateTitle();
         }
 
-        private void AddTabForScript(MonoScript script)
+        private void AddTabForScript(MonoScript script, GameObject sourceGo = null)
         {
-            var tab = new ScriptTabData { TargetScript = script };
+            string nomeDoObjeto = null;
+            string caminhoDaCena = null;
+            string caminhoDoPrefab = null;
+
+            if (sourceGo != null)
+            {
+                nomeDoObjeto = sourceGo.name;
+
+                if (sourceGo.scene.IsValid())
+                {
+                    // Está na Hierarchy!
+                    caminhoDaCena = sourceGo.scene.path;
+                    
+                    // BÔNUS: Verifica se esse objeto na cena é a instância de um Prefab!
+                    if (PrefabUtility.IsPartOfAnyPrefab(sourceGo))
+                    {
+                        caminhoDoPrefab = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(sourceGo);
+                    }
+                }
+                else
+                {
+                    // É um Prefab puro na pasta Assets
+                    caminhoDoPrefab = AssetDatabase.GetAssetPath(sourceGo);
+                }
+            }
+
+            var tab = new ScriptTabData 
+            { 
+                TargetScript = script, 
+                objectName = nomeDoObjeto, 
+                scenePath = caminhoDaCena,
+                prefabPath = caminhoDoPrefab
+            };
+    
             PopulateMethodListForTab(tab);
             _tabs.Add(tab);
         }
@@ -316,11 +369,11 @@ namespace LaundryNDishes.UI
                     if (_cts.Token.IsCancellationRequested) break;
 
                     var methodInfo = methodsToGenerate[i];
-                    _statusMessage = $"({i + 1}/{methodsToGenerate.Count}) Gerando teste para: {methodInfo.Name} [{methodInfo.Type}]...";
+                    _statusMessage = $"({i + 1}/{methodsToGenerate.Count}) Gerando teste para: {methodInfo.Name} [{methodInfo.Data.TargetMethod}]...";
 
                     Repaint();
                     
-                    await generator.Generate(currentTab.TargetScript, methodInfo.Name, methodInfo.Type, null, _cts.Token);
+                    await generator.Generate(currentTab.TargetScript,  methodInfo.Data, null,  _cts.Token);//TODO mudar chamada
                 }
 
                 if (!_cts.Token.IsCancellationRequested)
@@ -401,7 +454,6 @@ namespace LaundryNDishes.UI
             if (!isMonoBehaviour)
             {
                 var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-        
                 var allEligibleMethods = unitMethods.Concat(behaviorMethods)
                     .Where(methodName => 
                     {
@@ -414,7 +466,10 @@ namespace LaundryNDishes.UI
                 foreach (var method in allEligibleMethods)
                 {
                     bool exists = activeDb != null && activeDb.HasTestForMethod(tab.TargetScript, method);
-                    tab.Methods.Add(new SelectableMethod(method, TestType.Unitieditor, exists));
+                    
+                    // CORREÇÃO DO ERRO DE COMPILAÇÃO: Criar o PromptContextData
+                    var contextData = CreateContextData(tab, scriptClass.Name, method, true, false);
+                    tab.Methods.Add(new SelectableMethod(method, contextData, exists));
                 }
             }
             else
@@ -422,17 +477,33 @@ namespace LaundryNDishes.UI
                 foreach (var method in unitMethods)
                 {
                     bool exists = activeDb != null && activeDb.HasTestForMethod(tab.TargetScript, method);
-                    tab.Methods.Add(new SelectableMethod(method, TestType.Unitiplayer, exists));
+                    var contextData = CreateContextData(tab, scriptClass.Name, method, false, false);
+                    tab.Methods.Add(new SelectableMethod(method, contextData, exists));
                 }
 
                 foreach (var method in behaviorMethods)
                 {
                     bool exists = activeDb != null && activeDb.HasTestForMethod(tab.TargetScript, method);
-                    tab.Methods.Add(new SelectableMethod(method, TestType.Behavior, exists));
+                    var contextData = CreateContextData(tab, scriptClass.Name, method, false, true);
+                    tab.Methods.Add(new SelectableMethod(method, contextData, exists));
                 }
             }
 
             tab.Methods = tab.Methods.OrderBy(m => m.Name).ToList();
+        }
+        
+        private PromptContextData CreateContextData(ScriptTabData tab, string className, string methodName, bool isPureCSharp, bool isUnityLifecycle)
+        {
+            return new PromptContextData
+            {
+                SutClass = className,
+                TargetMethod = methodName,
+                IsPureCSharp = isPureCSharp,
+                IsUnityLifecycle = isUnityLifecycle,
+                AssociatedObject = tab.objectName,
+                AssociatedScene = tab.scenePath,
+                AssociatedPrefab = tab.prefabPath
+            };
         }
 
         private void OnDestroy()

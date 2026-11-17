@@ -17,14 +17,10 @@ namespace LaundryNDishes.Core
 
         public PromptBuilder()
         {
-            string templatesPath = "";
-
             if (LnDConfig.instance.CustomTemplatesFolder != null)
             {
-                // 1. Converte o Asset de volta para uma string de caminho relativo (ex: "Assets/SuaPasta")
-                templatesPath = AssetDatabase.GetAssetPath(LnDConfig.instance.CustomTemplatesFolder);
+                _customTemplatesPath = AssetDatabase.GetAssetPath(LnDConfig.instance.CustomTemplatesFolder);
             }
-            
 
             string scriptPath = GetCurrentFilePath();
             string coreModelPath = Path.GetDirectoryName(scriptPath);
@@ -32,49 +28,38 @@ namespace LaundryNDishes.Core
             _defaultTemplatesPath = Path.Combine(editorPath, "Templates");
         }
 
-        public Prompt BuildIntentionPrompt(TestType testType, string sutClass, string[] sutRelatedMethods, string extra)
+        // --- Métodos de Alto Nível ---
+
+        public Prompt BuildIntentionPrompt(PromptContextData contextData)
         {
-            var data = new ScriptObject { ["sut_class"] = sutClass, ["sut_related_methods"] = sutRelatedMethods, ["extra"] = extra };
-            return BuildPromptFromTemplates(testType, "Intention", data);
+            return BuildPromptFromTemplateNames("Intention_User.scriban", contextData, "Intention_System.scriban");
         }
 
-        public Prompt BuildGeneratorPrompt(TestType testType, string intention, string sutClass, string[] sutRelatedMethods, string extra)
+        public Prompt BuildGeneratorPrompt(PromptContextData contextData)
         {
-            var data = new ScriptObject { ["intention"] = intention, ["sut_class"] = sutClass, ["sut_related_methods"] = sutRelatedMethods, ["extra"] = extra };
-            return BuildPromptFromTemplates(testType, "Generator", data);
+            return BuildPromptFromTemplateNames("Generator_User.scriban", contextData, "Generator_System.scriban");
         }
 
-        public Prompt BuildCorrectionPrompt(string code, string errors, string[] sutRelatedMethods)
+        public Prompt BuildCorrectionPrompt(PromptContextData contextData)
         {
-            var data = new ScriptObject { ["code"] = code, ["errors"] = errors, ["sut_related_methods"] = sutRelatedMethods };
-            var prompt = new Prompt();
-            string systemTemplate = $"_Correction_System.scriban";
-            string userTemplate = $"_Correction_User.scriban";
-  
-            return BuildPromptFromTemplateNames(userTemplate, data,systemTemplate);
+            return BuildPromptFromTemplateNames("Correction_User.scriban", contextData, "Correction_System.scriban");
         }
 
-        private Prompt BuildPromptFromTemplates(TestType testType, string baseName, ScriptObject data)
-        {
-            // Monta o nome do arquivo com o prefixo do tipo de prompt.
-            string systemTemplate = $"{testType.ToString()}_{baseName}_System.scriban";
-            string userTemplate = $"{testType.ToString()}_{baseName}_User.scriban";
+        // --- Métodos Genéricos de Construção ---
 
-            
-            return BuildPromptFromTemplateNames(userTemplate, data,systemTemplate);
-        }
-
-        public Prompt BuildPromptFromTemplateNames(string userTemplate, ScriptObject data, string systemTemplate)
+        public Prompt BuildPromptFromTemplateNames(string userTemplateName, PromptContextData contextData, string systemTemplateName = null)
         {
-            string userTemplateString = RenderTemplate(userTemplate, data);
-            string systemTemplateString = null;
-            if (!string.IsNullOrEmpty(systemTemplate))
+            string userPromptString = RenderTemplate(userTemplateName, contextData);
+            string systemPromptString = null;
+
+            if (!string.IsNullOrEmpty(systemTemplateName))
             {
-                systemTemplateString = RenderTemplate(systemTemplate, data);
+                systemPromptString = RenderTemplate(systemTemplateName, contextData);
             }
-            return BuildPrompt(userTemplateString, systemTemplateString);
+
+            return BuildPrompt(userPromptString, systemPromptString);
         }
-        
+
         public Prompt BuildPrompt(string userPrompt, string systemPrompt)
         {
             var prompt = new Prompt();
@@ -99,13 +84,14 @@ namespace LaundryNDishes.Core
 
             return prompt;
         }
-        
 
-        private string RenderTemplate(string templateFileName, ScriptObject data)
+        // --- Engine de Renderização Scriban ---
+
+        private string RenderTemplate(string templateFileName, PromptContextData contextData)
         {
-            // A lógica de fallback para templates customizados permanece a mesma.
             string templatePath = "";
             bool useCustomPath = !string.IsNullOrEmpty(_customTemplatesPath) && Directory.Exists(_customTemplatesPath);
+
             if (useCustomPath)
             {
                 string customFilePath = Path.Combine(_customTemplatesPath, templateFileName);
@@ -114,28 +100,33 @@ namespace LaundryNDishes.Core
                     templatePath = customFilePath;
                 }
             }
+
             if (string.IsNullOrEmpty(templatePath))
             {
                 templatePath = Path.Combine(_defaultTemplatesPath, templateFileName);
             }
 
-            // O resto da lógica de cache e renderização permanece.
             if (!_templateCache.TryGetValue(templatePath, out var template))
             {
                 if (!File.Exists(templatePath))
                 {
-                    Debug.LogError($"Template não encontrado: {templateFileName}");
+                    Debug.LogError($"[LnD] Template não encontrado: {templateFileName} no caminho '{templatePath}'");
                     return $"ERRO: Template '{templateFileName}' não encontrado.";
                 }
+
                 string templateContent = File.ReadAllText(templatePath);
                 template = Template.Parse(templateContent);
                 _templateCache[templatePath] = template;
             }
+
+            // Mapeia todas as propriedades C# diretamente para o Scriban (Acessível via snake_case ou nome exato)
+            var scriptObject = ScriptObject.From(contextData);
             var context = new TemplateContext { MemberRenamer = member => member.Name };
-            context.PushGlobal(data);
+            context.PushGlobal(scriptObject);
+
             return template.Render(context);
         }
-        
+
         private static string GetCurrentFilePath([CallerFilePath] string path = "") => path;
     }
 }

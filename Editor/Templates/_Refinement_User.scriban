@@ -1,0 +1,38 @@
+{{ if sut_class && !string.is_empty sut_class }}
+SOURCE CODE CONTEXT:
+```csharp
+{{ sut_class }}
+
+```
+{{ end }}
+
+{{ if enhanced_context && enhanced_context.size > 0 }}
+ADDITIONAL CONTEXT:
+
+```csharp
+{{ for method in enhanced_context }}
+{{ method }}
+{{ end }}
+
+```
+{{ end }}
+
+Refactor the following C# Test Suite based on the requested improvements.
+
+EXISTING TEST SUITE:
+```csharp
+{{ code }}
+
+```
+
+REQUESTED IMPROVEMENTS:
+{{ improvements }}
+
+TASK:
+Apply all requested improvements and output the complete, updated Test Suite. Use the provided Source Code Context to ensure all method calls, property accesses, and types are perfectly accurate.
+
+OUTPUT FORMAT:
+
+* Only valid C# code.
+* Exactly one `csharp` code block.
+* No explanations or extra text.

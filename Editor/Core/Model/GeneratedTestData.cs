@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine; // Necessário para MonoScript
 
+//TODO refatorar em duas estruras uma para guardar o metodo e sua itenção e outra para a  teste suite com test cases e associated objects
 namespace LaundryNDishes.Core
 {
 
@@ -21,7 +22,7 @@ namespace LaundryNDishes.Core
 
         [Tooltip("O arquivo de script de teste que foi gerado. A referência não quebra se o arquivo for renomeado.")]
         public MonoScript GeneratedTestScript;
-
+        
         [Tooltip("Test Type.")]
         public TestType type;
 
