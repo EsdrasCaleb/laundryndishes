@@ -1,4 +1,4 @@
-{{ if sut_class && !string.is_empty sut_class }}
+{{ if sut_class }}
 SOURCE CODE CONTEXT:
 ```csharp
 {{ sut_class }}

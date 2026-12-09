@@ -1,3 +1,4 @@
+using System;
 using UnityEditor;
 using UnityEngine;
 
@@ -6,6 +7,7 @@ namespace com.esdrascaleb.laundryndishes.Core
     /// <summary>
     /// Esta classe atua como um "zelador", monitorando a exclusão de assets
     /// para manter o TestDatabase limpo e sem referências quebradas.
+    /// Works with the three-level hierarchy: ClassTestGroup → MethodTestGroup → GeneratedTestData.
     /// </summary>
     public class DatabaseJanitor : UnityEditor.AssetModificationProcessor
     {
@@ -15,36 +17,108 @@ namespace com.esdrascaleb.laundryndishes.Core
         private static AssetDeleteResult OnWillDeleteAsset(string assetPath, RemoveAssetOptions options)
         {
             // 1. Ignora se o arquivo sendo deletado não for um script C#.
-            if (!assetPath.EndsWith(".cs"))
+            if (!assetPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             {
                 return AssetDeleteResult.DidNotDelete;
             }
 
             // 2. Carrega a instância do nosso banco de dados.
             var db = LaundryNDishes.Core.TestDatabase.Instance;
-            if (db == null || db.AllTests == null || db.AllTests.Count == 0)
+            if (db == null || db.Classes == null || db.Classes.Count == 0)
             {
                 return AssetDeleteResult.DidNotDelete;
             }
 
-            // 3. Usa o método 'RemoveAll' para varrer a lista e remover entradas órfãs.
-            //    É mais seguro do que um loop 'foreach' ao modificar a lista.
-            int itemsRemoved = db.AllTests.RemoveAll(testData =>
+            int generatedTestsRemoved = 0;
+            int methodGroupsRemoved = 0;
+            int classGroupsRemoved = 0;
+
+            // 3. Percorre de trás para frente: ClassTestGroup → MethodTestGroup → GeneratedTestData.
+            for (int ci = db.Classes.Count - 1; ci >= 0; ci--)
             {
-                // Verifica se o TargetScript ou o GeneratedTestScript correspondem ao arquivo deletado.
-                
-                string targetPath = testData.TargetScript != null ? AssetDatabase.GetAssetPath(testData.TargetScript) : null;
-                string generatedPath = testData.GeneratedTestScript != null ? AssetDatabase.GetAssetPath(testData.GeneratedTestScript) : null;
+                var classGroup = db.Classes[ci];
+                string classTargetPath = classGroup.TargetScript != null
+                    ? AssetDatabase.GetAssetPath(classGroup.TargetScript)
+                    : null;
+                bool classTargetDeleted = string.Equals(classTargetPath, assetPath, StringComparison.OrdinalIgnoreCase);
 
-                return targetPath == assetPath || generatedPath == assetPath;
-            });
+                if (classTargetDeleted)
+                {
+                    if (classGroup.Methods != null)
+                    {
+                        foreach (var methodGroup in classGroup.Methods)
+                        {
+                            generatedTestsRemoved += methodGroup.GeneratedTests?.Count ?? 0;
+                        }
+                        methodGroupsRemoved += classGroup.Methods.Count;
+                    }
 
-            // 4. Se removemos algo, marcamos o banco de dados como "sujo" para que a Unity salve as alterações.
-            if (itemsRemoved > 0)
+                    db.Classes.RemoveAt(ci);
+                    classGroupsRemoved++;
+                    continue;
+                }
+
+                if (classGroup.Methods == null)
+                {
+                    db.Classes.RemoveAt(ci);
+                    classGroupsRemoved++;
+                    continue;
+                }
+
+                for (int mi = classGroup.Methods.Count - 1; mi >= 0; mi--)
+                {
+                    var methodGroup = classGroup.Methods[mi];
+                    if (methodGroup.GeneratedTests != null)
+                    {
+                        int removed = methodGroup.GeneratedTests.RemoveAll(testData =>
+                        {
+                            string generatedPath = testData.GeneratedTestScript != null
+                                ? AssetDatabase.GetAssetPath(testData.GeneratedTestScript)
+                                : null;
+
+                            if (string.Equals(generatedPath, assetPath, StringComparison.OrdinalIgnoreCase))
+                                return true;
+
+                            if (!string.IsNullOrEmpty(testData.GeneratedTestFilePath) &&
+                                string.Equals(testData.GeneratedTestFilePath, assetPath, StringComparison.OrdinalIgnoreCase))
+                                return true;
+
+                            string sutPath = testData.TargetScript != null
+                                ? AssetDatabase.GetAssetPath(testData.TargetScript)
+                                : null;
+
+                            return string.Equals(sutPath, assetPath, StringComparison.OrdinalIgnoreCase);
+                        });
+
+                        generatedTestsRemoved += removed;
+                    }
+
+                    // Remove MethodTestGroup que ficou sem testes.
+                    if (methodGroup.GeneratedTests == null || methodGroup.GeneratedTests.Count == 0)
+                    {
+                        classGroup.Methods.RemoveAt(mi);
+                        methodGroupsRemoved++;
+                    }
+                }
+
+                // Remove ClassTestGroup que ficou sem métodos.
+                if (classGroup.Methods.Count == 0)
+                {
+                    db.Classes.RemoveAt(ci);
+                    classGroupsRemoved++;
+                }
+            }
+
+            int totalRemoved = generatedTestsRemoved + methodGroupsRemoved + classGroupsRemoved;
+
+            // 4. Se removemos algo, marca o banco de dados como "sujo" para persistir no disco.
+            if (totalRemoved > 0)
             {
                 EditorUtility.SetDirty(db);
                 AssetDatabase.SaveAssets();
-                Debug.Log($"[DatabaseJanitor] Removidas {itemsRemoved} entradas órfãs do TestDatabase devido à exclusão de '{assetPath}'.");
+                Debug.Log(
+                    $"[DatabaseJanitor] Removidos {generatedTestsRemoved} teste(s), {methodGroupsRemoved} método(s) e {classGroupsRemoved} classe(s) órfãos do TestDatabase devido à exclusão de '{assetPath}'."
+                );
             }
 
             // 5. Permite que a Unity continue com a exclusão do arquivo.

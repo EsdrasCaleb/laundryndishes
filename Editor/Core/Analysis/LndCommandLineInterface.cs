@@ -14,6 +14,23 @@ namespace LaundryNDishes.Core
 {
     public static class LndCommandLineInterface
     {
+        private static void ApplyCliConfigOverrides()
+        {
+            var config = LnDConfig.instance;
+
+            string jsonConfigPath = GetArgValue("-config");
+            if (!string.IsNullOrEmpty(jsonConfigPath))
+            {
+                config.LoadFromJson(jsonConfigPath);
+            }
+
+            // Se -csv for passado na CLI, ele tem prioridade e atualiza o CsvReportPath na config
+            string csvPath = GetArgValue("-csv");
+            if (!string.IsNullOrEmpty(csvPath))
+            {
+                config.CsvReportPath = csvPath;
+            }
+        }
 
         public static void GenerateTest()
         {
@@ -21,9 +38,10 @@ namespace LaundryNDishes.Core
             {
                 Debug.Log("[LnD CLI] Iniciando processo via linha de comando...");
 
+                ApplyCliConfigOverrides();
+
                 string targetScriptPath = GetArgValue("-script");
                 string targetMethodName = GetArgValue("-method");
-                string promptTypeStr = GetArgValue("-type");
 
                 if (string.IsNullOrEmpty(targetScriptPath) || string.IsNullOrEmpty(targetMethodName))
                 {
@@ -46,16 +64,13 @@ namespace LaundryNDishes.Core
 
                 string scriptGuid = AssetDatabase.AssetPathToGUID(targetScriptPath);
                 
-                // Simulação da busca das dependências exatas no YAML (Adapte seu BuildYamlUsageMap para retornar a classe acima)
                 var usageMap = BuildYamlUsageMap(new[] { scriptGuid });
                 usageMap.TryGetValue(scriptGuid, out ScriptUsageData usages);
 
                 Debug.Log($"[LnD CLI] Gerando bateria de testes granulares para: {targetScript.name} | Método: {targetMethodName}");
 
-                // INICIA a tarefa assíncrona que vai gerar todos os contextos sequencialmente
                 var genTask = GenerateGranularTestsAsync(generator, targetScript, targetMethodName, usages);
 
-                // Inscreve um "checador" no loop do Unity Editor
                 EditorApplication.update += () =>
                 {
                     if (genTask.IsCompleted)
@@ -85,38 +100,31 @@ namespace LaundryNDishes.Core
             MonoScript script, 
             string targetMethod, 
             ScriptUsageData usages,
-            string csvPath = null,
             CancellationToken cancellationToken = default)
         {
             Type scriptType = script.GetClass();
             bool isMonoBehaviour = typeof(MonoBehaviour).IsAssignableFrom(scriptType);
             
-            // Descobre se é ciclo de vida (Awake, Start, etc)
             bool isLifecycle = isMonoBehaviour && (targetMethod == "Awake" || targetMethod == "Start" || targetMethod == "Update"); 
 
-            // ---------------------------------------------------------
             // TESTE 1: BASE / PURO / MOCKADO
-            // ---------------------------------------------------------
             Debug.Log($"[LnD CLI] -> Gerando Teste Base (Sem contexto de cena) para: {targetMethod} (Lifecycle: {isLifecycle})");
             var baseContext = new PromptContextData
             {
                 SutClass = script.text,
                 TargetMethod = targetMethod,
-                IsPureCSharp = !isMonoBehaviour, // Se for puro, a IA não vai usar GameObjects
+                IsPureCSharp = !isMonoBehaviour,
                 IsUnityLifecycle = isLifecycle,
                 AssociatedPrefab = "",
                 AssociatedScene = "",
                 AssociatedObject = ""
             };
             
-            await generator.Generate(script, baseContext, csvPath, cancellationToken);
+            await generator.Generate(script, baseContext, cancellationToken);
 
-            // Se for C# puro (ex: não herda de MonoBehaviour), não existe Prefab ou Cena associada, então paramos aqui.
             if (!isMonoBehaviour) return;
 
-            // ---------------------------------------------------------
-            // TESTE 2: GRANULARIDADE DE PREFAB (Um para cada!)
-            // ---------------------------------------------------------
+            // TESTE 2: GRANULARIDADE DE PREFAB
             if (usages != null)
             {
                 foreach (var prefabUsage in usages.Prefabs)
@@ -129,15 +137,13 @@ namespace LaundryNDishes.Core
                         IsPureCSharp = false,
                         IsUnityLifecycle = isLifecycle,
                         AssociatedPrefab = prefabUsage.AssetName,
-                        AssociatedScene = "", // Vazio, pois estamos testando o Prefab isolado
+                        AssociatedScene = "",
                         AssociatedObject = prefabUsage.ObjectName
                     };
-                    await generator.Generate(script, prefabContext, csvPath, cancellationToken);
+                    await generator.Generate(script, prefabContext, cancellationToken);
                 }
 
-                // ---------------------------------------------------------
-                // TESTE 3: GRANULARIDADE DE CENA (Um para cada!)
-                // ---------------------------------------------------------
+                // TESTE 3: GRANULARIDADE DE CENA
                 foreach (var sceneUsage in usages.Scenes)
                 {
                     Debug.Log($"[LnD CLI] -> Gerando Teste de Integração (Cena: {sceneUsage.AssetName}) para: {targetMethod}");
@@ -147,18 +153,19 @@ namespace LaundryNDishes.Core
                         TargetMethod = targetMethod,
                         IsPureCSharp = false,
                         IsUnityLifecycle = isLifecycle,
-                        AssociatedPrefab = "", // Vazio, pois estamos testando a Cena real
+                        AssociatedPrefab = "",
                         AssociatedScene = sceneUsage.AssetName,
                         AssociatedObject = sceneUsage.ObjectName
                     };
-                    await generator.Generate(script, sceneContext, csvPath, cancellationToken);
+                    await generator.Generate(script, sceneContext, cancellationToken);
                 }
             }
         }
+        
 
         /// <summary>
         /// Entry point da CLI para gerar testes para uma pasta inteira.
-        /// Comando: -executeMethod LaundryNDishes.CLI.LndCommandLineInterface.GenerateTestsFolder -folder "Assets/Scripts/MinhaPasta"
+        /// Comando: -executeMethod LaundryNDishes.Core.LndCommandLineInterface.GenerateTestsFolder -folder "Assets/Scripts/MinhaPasta" -config "C:/config.json" -csv "C:/report.csv"
         /// </summary>
         public static void GenerateTestsFolder()
         {
@@ -166,9 +173,9 @@ namespace LaundryNDishes.Core
             {
                 Debug.Log("[LnD CLI] Iniciando geração em lote por pasta...");
 
-                string folderPath = GetArgValue("-folder");
-                string csvPath = GetArgValue("-csv");
+                ApplyCliConfigOverrides();
 
+                string folderPath = GetArgValue("-folder");
 
                 if (string.IsNullOrEmpty(folderPath) || !AssetDatabase.IsValidFolder(folderPath))
                 {
@@ -180,10 +187,8 @@ namespace LaundryNDishes.Core
                 AssetDatabase.DisallowAutoRefresh();
                 EditorApplication.LockReloadAssemblies();
 
-                // Iniciamos o processo principal em background
-                var batchTask = RunBatchGenerationAsync(folderPath, csvPath);
+                var batchTask = RunBatchGenerationAsync(folderPath);
 
-                // O mesmo truque do update para manter a Unity ativa
                 EditorApplication.update += () =>
                 {
                     if (batchTask.IsCompleted)
@@ -215,18 +220,17 @@ namespace LaundryNDishes.Core
             public List<(string AssetName, string ObjectName)> Scenes = new List<(string, string)>();
         }
 
-        public static async Task RunBatchGenerationAsync(string folderPath, string csvPath = null, CancellationToken cancellationToken = default)
+        public static async Task RunBatchGenerationAsync(string folderPath, CancellationToken cancellationToken = default)
         {
             var config = LnDConfig.instance;
             var llmService = config.GetCurrentService();
             var generator = new UnitTestGenerator(llmService, config);
 
-            if (!string.IsNullOrEmpty(csvPath) && !File.Exists(csvPath))
+            if (!string.IsNullOrEmpty(config.CsvReportPath) && !File.Exists(config.CsvReportPath))
             {
-                File.WriteAllText(csvPath, "SUTClass,SUTMethod,IsPureCSharp,IsUnityLifecycle,TestFile,NumberOfCorrections,Attempts,TimeToGenerate(ms),Status\n");
+                File.WriteAllText(config.CsvReportPath, "SUTClass,SUTMethod,IsPureCSharp,IsUnityLifecycle,TestFile,NumberOfCorrections,Attempts,TimeToGenerate(ms),Status\n");
             }
             
-            // BLOQUEIA A RECOMPILAÇÃO: Impede a Unity de travar durante o loop
             EditorApplication.LockReloadAssemblies();
 
             try
@@ -254,7 +258,6 @@ namespace LaundryNDishes.Core
 
                     bool isTestScript = false;
 
-                    // MODO PRO: Filtragem por nome de Assembly (.asmdef)
                     string scriptAssemblyFile = CompilationPipeline.GetAssemblyNameFromScriptPath(assetPath);
                     bool isPlayModeTest = config.PlayModeTestAssembly != null && scriptAssemblyFile == config.PlayModeTestAssembly.name + ".dll";
                     bool isEditModeTest = config.EditorTestAssembly != null && scriptAssemblyFile == config.EditorTestAssembly.name + ".dll";
@@ -265,7 +268,6 @@ namespace LaundryNDishes.Core
                         Debug.Log($"[LnD CLI] Pulando {script.name} - É um script de teste (Asmdef).");
                     }
 
-                    // Bônus de Segurança (Pastas)
                     if (!isTestScript)
                     {
                         if (config.PlayModeTestAssembly != null)
@@ -294,14 +296,13 @@ namespace LaundryNDishes.Core
                     var (unitMethods, behaviorMethods) = ScriptMethodAnalyzer.CategorizeMethods(scriptType);
                     usageMap.TryGetValue(guid, out var usages);
 
-                    // Agrupa todos os métodos encontrados para iterar e gerar com a arquitetura unificada
                     var allMethods = new List<string>();
                     allMethods.AddRange(behaviorMethods);
                     allMethods.AddRange(unitMethods);
 
                     foreach (var method in allMethods)
                     {
-                        await GenerateGranularTestsAsync(generator, script, method, usages, csvPath, cancellationToken);
+                        await GenerateGranularTestsAsync(generator, script, method, usages, cancellationToken);
                     }
                 }
             }
@@ -461,31 +462,17 @@ namespace LaundryNDishes.Core
                 }
 
                 var db = TestDatabase.Instance;
-
                 var sb = new StringBuilder();
 
-                // MODIFICAÇÃO: Adicionada a coluna "Status" no cabeçalho do CSV
                 sb.AppendLine("File,Path,Type,ClassName,TestName,Status");
 
-                foreach (var t in db.AllTests)
+                foreach (var t in db.GetAllGeneratedTestData())
                 {
                     if (t.GeneratedTestScript == null) continue;
 
                     string fileName = t.GeneratedTestScript.name;
                     string assetPath = AssetDatabase.GetAssetPath(t.GeneratedTestScript);
-
-                    // MODIFICAÇÃO: Deixa o nome do tipo legível igual ao Drawer
-                    string testType = t.type.ToString() switch
-                    {
-                        "Uniti" => "Unitary (PlayMode)",
-                        "Unitieditor" => "Unitary (EditMode)",
-                        "Behavior" => "Unitary In LifeCicle (PlayMode)",
-                        "Integration" => "Integration (PlayMode)",
-                        "Scriptable" => "Unitary In Scriptable (PlayMode)",
-                        "Prefab" => "Unitary In Prefab (PlayMode)",
-                        "Scene" => "Unitary In Scene (PlayMode)",
-                        _ => t.type.ToString()
-                    };
+                    string testType = GetTestTypeLabel(t);
 
                     Type scriptType = t.GeneratedTestScript.GetClass();
                     if (scriptType == null) continue;
@@ -501,18 +488,14 @@ namespace LaundryNDishes.Core
                         if (method.DeclaringType != scriptType) continue;
                         if (method.IsSpecialName) continue;
 
-                        // MODIFICAÇÃO: Filtra para exportar APENAS métodos que são testes reais
                         bool isTest = System.Attribute.IsDefined(method, typeof(NUnit.Framework.TestAttribute)) ||
-                                    System.Attribute.IsDefined(method, typeof(UnityEngine.TestTools.UnityTestAttribute));
+                                      System.Attribute.IsDefined(method, typeof(UnityEngine.TestTools.UnityTestAttribute));
                         if (!isTest) continue;
 
                         string testName = method.Name;
 
-                        // =================================================================================
-                        // ADIÇÃO: BUSCA E MAPEA O STATUS DO TESTE INDIVIDUAL
-                        // =================================================================================
-                        var existingTest = t.IndividualTests.Find(it => it.MethodName == testName);
-                        string statusText = "PENDING"; // Fallback se o teste nunca foi executado
+                        var existingTest = t.IndividualTests?.Find(it => it.MethodName == testName);
+                        string statusText = "PENDING";
 
                         if (existingTest != null)
                         {
@@ -525,9 +508,7 @@ namespace LaundryNDishes.Core
                                 _ => "PENDING"
                             };
                         }
-                        // =================================================================================
 
-                        // MODIFICAÇÃO: Inclui o statusText no final da linha do CSV
                         sb.AppendLine($"{fileName},{assetPath},{testType},{className},{testName},{statusText}");
                     }
                 }
@@ -548,6 +529,20 @@ namespace LaundryNDishes.Core
                 Debug.LogError($"[LnD CLI] ERRO FATAL AO GERAR MANIFESTO: {ex.Message}");
                 EditorApplication.Exit(1);
             }
+        }
+
+        private static string GetTestTypeLabel(GeneratedTestData t)
+        {
+            if (t.IsEditMode)
+                return "Unitary (EditMode)";
+
+            if (t.relatedScene != null)
+                return "Scene (PlayMode)";
+
+            if (t.relatedPrefab != null)
+                return "Prefab (PlayMode)";
+
+            return "Unitary (PlayMode)";
         }
 
         // <summary>

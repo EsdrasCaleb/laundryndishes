@@ -47,10 +47,9 @@ UNIT TESTING CONSTRAINTS:
 - Do not force coverage of every category when it is not applicable to the target method.
 
 OUTPUT FORMAT:
-Return only a valid JSON object matching the schema below.
-Do not include Markdown code fences, explanations, or additional text.
+Return only a valid JSON object matching the schema below:
 
-JSON SCHEMA:
+```json
 {"testCases":[
   {
     "id": "TC01",
@@ -68,3 +67,4 @@ JSON SCHEMA:
   }
 ]
 }
+```

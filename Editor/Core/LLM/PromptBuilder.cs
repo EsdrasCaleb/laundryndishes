@@ -32,22 +32,37 @@ namespace LaundryNDishes.Core
 
         public Prompt BuildIntentionPrompt(PromptContextData contextData)
         {
-            return BuildPromptFromTemplateNames("Intention_User.scriban", contextData, "Intention_System.scriban");
+            return BuildPromptFromTemplateNames("_Intention_User.scriban", contextData);
         }
 
         public Prompt BuildGeneratorPrompt(PromptContextData contextData)
         {
-            return BuildPromptFromTemplateNames("Generator_User.scriban", contextData, "Generator_System.scriban");
+            return BuildPromptFromTemplateNames("_Generator_User.scriban", contextData);
         }
 
         public Prompt BuildCorrectionPrompt(PromptContextData contextData)
         {
-            return BuildPromptFromTemplateNames("Correction_User.scriban", contextData, "Correction_System.scriban");
+            return BuildPromptFromTemplateNames("_Correction_User.scriban", contextData);
+        }
+        
+        public Prompt BuildTestCasesPrompt(PromptContextData contextData)
+        {
+            return BuildPromptFromTemplateNames("_TestScenario_User.scriban", contextData);
+        }
+        
+        public Prompt BuildRefinementPrompt(PromptContextData contextData)
+        {
+            return BuildPromptFromTemplateNames("_Refinement_User.scriban", contextData);
+        }
+        
+        public Prompt BuildEvaluationPrompt(PromptContextData contextData)
+        {
+            return BuildPromptFromTemplateNames("_Evaluation_User.scriban", contextData);
         }
 
         // --- Métodos Genéricos de Construção ---
 
-        public Prompt BuildPromptFromTemplateNames(string userTemplateName, PromptContextData contextData, string systemTemplateName = null)
+        public Prompt BuildPromptFromTemplateNames(string userTemplateName, PromptContextData contextData, string systemTemplateName = "_System.scriban")
         {
             string userPromptString = RenderTemplate(userTemplateName, contextData);
             string systemPromptString = null;

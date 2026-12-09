@@ -74,7 +74,7 @@ namespace LaundryNDishes.Core
                     var db = TestDatabase.Instance;
                     if (db != null)
                     {
-                        var testData = db.AllTests.Find(t => t.GeneratedTestScript != null &&
+                        var testData = db.GetAllGeneratedTestData().Find(t => t.GeneratedTestScript != null &&
                             (t.GeneratedTestScript.GetClass()?.FullName ?? t.GeneratedTestScript.name) == _targetClassName);
 
                         if (testData != null)
@@ -109,11 +109,13 @@ namespace LaundryNDishes.Core
                     // Ignora nós de setup/estruturais vazios se houverem
                     if (string.IsNullOrEmpty(node.Test.Name)) return;
 
+                    var mappedStatus = MapStatus(node.TestStatus);
                     testData.IndividualTests.Add(new IndividualTestResult
                     {
                         MethodName = node.Test.Name,
                         FullName = node.Test.FullName,
-                        Status = MapStatus(node.TestStatus)
+                        Status = mappedStatus,
+                        hasPassedBefore = mappedStatus == SingleTestStatus.Passed
                     });
                 }
                 else

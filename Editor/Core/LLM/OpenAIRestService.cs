@@ -1,16 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using LaundryNDishes.Core;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace LaundryNDishes.Core
 {
-    // Modelos de dados para serialização/deserialização segura do JSON.
     [Serializable]
     internal class ChatRequest { public string model; public List<ChatMessage> messages; public float temperature; public int max_tokens; }
 
@@ -19,13 +19,12 @@ namespace LaundryNDishes.Core
     [Serializable]
     internal class Choice { public ChatMessage message; }
 
-    // A classe agora implementa nossa interface.
     public class OpenAIRestService : ILLMService
     {
-        // Reutilizamos a mesma instância de HttpClient para performance.
-        private static readonly HttpClient HttpClient = new HttpClient();
+        private readonly HttpClient HttpClient = new HttpClient();
+        private readonly SemaphoreSlim RateLimitLock = new SemaphoreSlim(1, 1);
+        private long _lastRequestStartTimestamp = 0;
 
-        // O único método público, que segue o contrato da interface.
         public async Task<LLMResponse> GetResponseAsync(LLMRequestData requestData, bool debug = false, CancellationToken cancellationToken = default)
         {
             var config = requestData.Config;
@@ -33,6 +32,9 @@ namespace LaundryNDishes.Core
             {
                 // 0. Aborta imediatamente se o usuário já clicou em cancelar antes de começar
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // 0.5. Aguarda o intervalo mínimo entre requisições, se configurado (> 0 ms)
+                await EnforceRateLimitAsync(config.MinRequestIntervalMs, debug, cancellationToken);
 
                 // 1. Construir o objeto da requisição de forma segura.
                 var requestBody = new ChatRequest
@@ -46,7 +48,7 @@ namespace LaundryNDishes.Core
                 // 2. Serializar para JSON usando a ferramenta da Unity.
                 string jsonRequestBody = JsonUtility.ToJson(requestBody);
                 var content = new StringContent(jsonRequestBody, Encoding.UTF8, "application/json");
-                
+
                 if (debug)
                 {
                     Debug.Log($"Request: \n{jsonRequestBody}");
@@ -58,10 +60,8 @@ namespace LaundryNDishes.Core
                     requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.LlmApiKey);
                     requestMessage.Content = content;
 
-                    // AQUI ESTÁ A MÁGICA: Passamos o token para o HttpClient abater a conexão de rede se cancelado!
                     HttpResponseMessage response = await HttpClient.SendAsync(requestMessage, cancellationToken);
-                    
-                    // Verifica novamente após a volta da rede
+
                     cancellationToken.ThrowIfCancellationRequested();
 
                     string responseData = await response.Content.ReadAsStringAsync();
@@ -72,7 +72,7 @@ namespace LaundryNDishes.Core
                         {
                             Debug.Log($"Response: \n{responseData}");
                         }
-                        // 4. Deserializar a resposta e extrair o conteúdo.
+
                         var chatResponse = JsonUtility.FromJson<ChatResponse>(responseData);
                         return new LLMResponse
                         {
@@ -91,7 +91,6 @@ namespace LaundryNDishes.Core
             }
             catch (OperationCanceledException)
             {
-                // Tratamento limpo sem gerar erro vermelho no console da Unity
                 Debug.LogWarning("[LnD] A requisição REST para o LLM foi cancelada pelo usuário. Conexão interrompida.");
                 return new LLMResponse { Success = false, ErrorMessage = "Geração cancelada pelo usuário." };
             }
@@ -99,6 +98,38 @@ namespace LaundryNDishes.Core
             {
                 Debug.LogError("Error in OpenAIRestService: " + ex.Message + " Server:" + config.LlmServerUrl);
                 return new LLMResponse { Success = false, ErrorMessage = ex.Message };
+            }
+        }
+
+        private async Task EnforceRateLimitAsync(int minIntervalMs, bool debug, CancellationToken cancellationToken)
+        {
+            if (minIntervalMs <= 0) return;
+
+            await RateLimitLock.WaitAsync(cancellationToken);
+            try
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (_lastRequestStartTimestamp > 0)
+                {
+                    double elapsedMs = (now - _lastRequestStartTimestamp) * 1000.0 / Stopwatch.Frequency;
+                    int remainingMs = (int)Math.Ceiling(minIntervalMs - elapsedMs);
+
+                    if (remainingMs > 0)
+                    {
+                        if (debug)
+                        {
+                            Debug.Log($"[LnD] Rate limit ativo: aguardando {remainingMs}ms antes da próxima requisição...");
+                        }
+
+                        await Task.Delay(remainingMs, cancellationToken);
+                    }
+                }
+
+                _lastRequestStartTimestamp = Stopwatch.GetTimestamp();
+            }
+            finally
+            {
+                RateLimitLock.Release();
             }
         }
     }

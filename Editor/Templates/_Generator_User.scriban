@@ -1,4 +1,4 @@
-{{ if sut_class && !string.is_empty sut_class }}
+{{ if sut_class }}
 Based on the following C# source code for the class:
 ```csharp
 {{ sut_class }}
@@ -23,7 +23,7 @@ Generate a Unity Test Framework {{ if is_pure_c_sharp }}Editor Mode{{ else }}Pla
 TEST OBJECTIVE:
 {{ intention }}
 
-{{ if current_test_case && !string.is_empty current_test_case }}
+{{ if current_test_case }}
 SPECIFIC TEST SCENARIO TO IMPLEMENT:
 {{ current_test_case }}
 {{ end }}
@@ -39,7 +39,7 @@ REQUIREMENTS:
 {{ if associated_prefab }}
 - Load and instantiate the prefab `{{ associated_prefab }}` using `UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>()` and `Object.Instantiate()`.
 - Retrieve the component under test directly from the instantiated prefab.
-{{ if associated_prefab }}
+{{ if associated_object }}
 - Find the specific GameObject named `{{ associated_object }}` using `GameObject.Find("{{ associated_object }}")` and retrieve the component under test from it.
 {{ end }}
 {{ else if associated_scene }}

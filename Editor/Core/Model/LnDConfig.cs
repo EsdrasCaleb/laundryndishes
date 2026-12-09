@@ -40,6 +40,7 @@ namespace LaundryNDishes.Core
         [SerializeField] private LLMProviderType providerType = LLMProviderType.OpenAIRestServer;
         [SerializeField] private string llmServerUrl = "";
         [SerializeField] private string llmModel = "";
+        [SerializeField] private int minRequestIntervalMs = 0;
         [SerializeField] private string ggufModelFile = "";
         [SerializeField] private string onnxModelPath = "";
         [SerializeField] private string tokenizerPath = "";
@@ -55,6 +56,10 @@ namespace LaundryNDishes.Core
         [SerializeField] private TestDatabase activeDatabase;
         [SerializeField] private int maxCorrections = 5;
         [SerializeField] private int maxAttempts = 5;
+        [SerializeField] private int maxDepthOfEnhancedContext = 2;
+        [SerializeField] private int maxLoopOfTestEnhancement = 3;
+        [SerializeField] private bool enableIntentionPrompt = true;
+        [SerializeField] private bool enableTestCase = true;
         [SerializeField] private bool showAllLLmComm = true;
         [SerializeField] private bool defaultTearDown = true;
         [SerializeField] private LlamaCppHardwareBackend activeHardwareBackend = LlamaCppHardwareBackend.CPU_AVX2;
@@ -65,6 +70,11 @@ namespace LaundryNDishes.Core
         public LLMProviderType ProviderType { get => providerType; set => providerType = value; }
         public string LlmServerUrl { get => llmServerUrl; set => llmServerUrl = value; }
         public string LlmModel { get => llmModel; set => llmModel = value; }
+        public int MinRequestIntervalMs
+        {
+            get => minRequestIntervalMs;
+            set => minRequestIntervalMs = Mathf.Max(0, value);
+        }
         public string GgufModelFile { get => ggufModelFile; set => ggufModelFile = value; }
         public string OnnxModelPath { get => onnxModelPath; set => onnxModelPath = value; }
         public string TokenizerPath { get => tokenizerPath; set => tokenizerPath = value; }
@@ -72,10 +82,16 @@ namespace LaundryNDishes.Core
         public int MaxTokens { get => maxTokens; set => maxTokens = value; }
         public int MaxCorrections { get => maxCorrections; set => maxCorrections = value; }
         public int MaxAttempts { get => maxAttempts; set => maxAttempts = value; }
+        public int MaxDepthOfEnhancedContext { get => maxDepthOfEnhancedContext; set => maxDepthOfEnhancedContext = value; }
+        public int MaxLoopOfTestEnhancement { get => maxLoopOfTestEnhancement; set => maxLoopOfTestEnhancement = value; }
+        public bool EnableIntentionPrompt { get => enableIntentionPrompt; set => enableIntentionPrompt = value; }
+        public bool EnableTestCase { get => enableTestCase; set => enableTestCase = value; }
         public bool ShowAllLLmComm { get => showAllLLmComm; set => showAllLLmComm = value; }
         public bool DefaultTearDown { get => defaultTearDown; set => defaultTearDown = value; }
         public DefaultAsset CustomTemplatesFolder { get => customTemplatesFolder; set => customTemplatesFolder = value; }
         public TestDatabase ActiveDatabase { get => activeDatabase; private set => activeDatabase = value; }
+        public string CsvReportPath { get; set; } = string.Empty;
+        public string PromptRecordPath { get; set; } = string.Empty;
         /// <summary>
         /// Define qual backend nativo do Llama.cpp está carregado na máquina atual. O padrão é CPU_AVX2.
         /// </summary>
@@ -161,7 +177,6 @@ namespace LaundryNDishes.Core
                 {
                     LoadFromEditorPrefs();
                 }
-                LoadFromEnvironmentVariables();
                 isInitialized = true;
                 Save(); 
             }
@@ -176,6 +191,7 @@ namespace LaundryNDishes.Core
             providerType = (LLMProviderType)EditorPrefs.GetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
             llmServerUrl = EditorPrefs.GetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl);
             llmModel = EditorPrefs.GetString(GlobalPrefPrefix + "LlmModel", llmModel);
+            minRequestIntervalMs = EditorPrefs.GetInt(GlobalPrefPrefix + "MinRequestIntervalMs", minRequestIntervalMs);
             ggufModelFile = EditorPrefs.GetString(GlobalPrefPrefix + "GgufModelFile", ggufModelFile);
             onnxModelPath = EditorPrefs.GetString(GlobalPrefPrefix + "OnnxModelPath", onnxModelPath);
             tokenizerPath = EditorPrefs.GetString(GlobalPrefPrefix + "TokenizerPath", tokenizerPath);
@@ -183,59 +199,14 @@ namespace LaundryNDishes.Core
             maxTokens = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxTokens", maxTokens);
             maxCorrections = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxCorrections", maxCorrections);
             maxAttempts = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxAttempts", maxAttempts);
+            maxDepthOfEnhancedContext = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxDepthOfEnhancedContext", maxDepthOfEnhancedContext);
+            maxLoopOfTestEnhancement = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxLoopOfTestEnhancement", maxLoopOfTestEnhancement);
+            enableIntentionPrompt = EditorPrefs.GetBool(GlobalPrefPrefix + "EnableIntentionPrompt", enableIntentionPrompt);
+            enableTestCase = EditorPrefs.GetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
             showAllLLmComm = EditorPrefs.GetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
             defaultTearDown = EditorPrefs.GetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
         }
-        
-        /// <summary>
-        /// Verifica a flag LnD_use_env e injeta as variáveis do sistema se disponíveis.
-        /// </summary>
-        private void LoadFromEnvironmentVariables()
-        {
-            string useEnvStr = Environment.GetEnvironmentVariable("LnD_use_env");
-            
-            if (string.IsNullOrEmpty(useEnvStr) || useEnvStr.ToLower() == "false" || useEnvStr == "0")
-            {
-                return;
-            }
-            
-            llmApiKey = Environment.GetEnvironmentVariable("LlmApiKey") ?? llmApiKey;
-            llmServerUrl = Environment.GetEnvironmentVariable("LlmServerUrl") ?? llmServerUrl;
-            llmModel = Environment.GetEnvironmentVariable("LlmModel") ?? llmModel;
-            ggufModelFile = Environment.GetEnvironmentVariable("GgufModelFile") ?? ggufModelFile;
-            onnxModelPath = Environment.GetEnvironmentVariable("OnnxModelPath") ?? onnxModelPath;
-            tokenizerPath = Environment.GetEnvironmentVariable("TokenizerPath") ?? tokenizerPath;
-
-            string envProvider = Environment.GetEnvironmentVariable("ProviderType");
-            if (!string.IsNullOrEmpty(envProvider) && Enum.TryParse(envProvider, true, out LLMProviderType parsedProvider))
-            {
-                providerType = parsedProvider;
-            }
-
-            string envTemp = Environment.GetEnvironmentVariable("Temperature");
-            if (!string.IsNullOrEmpty(envTemp) && float.TryParse(envTemp, out float parsedTemp))
-                temperature = parsedTemp;
-
-            string envMaxTokens = Environment.GetEnvironmentVariable("MaxTokens");
-            if (!string.IsNullOrEmpty(envMaxTokens) && int.TryParse(envMaxTokens, out int parsedTokens))
-                maxTokens = parsedTokens;
-
-            string envMaxCorr = Environment.GetEnvironmentVariable("MaxCorrections");
-            if (!string.IsNullOrEmpty(envMaxCorr) && int.TryParse(envMaxCorr, out int parsedCorr))
-                maxCorrections = parsedCorr;
-
-            string envMaxAtt = Environment.GetEnvironmentVariable("MaxAttempts");
-            if (!string.IsNullOrEmpty(envMaxAtt) && int.TryParse(envMaxAtt, out int parsedAtt))
-                maxAttempts = parsedAtt;
-
-            string envShowComm = Environment.GetEnvironmentVariable("ShowAllLLmComm");
-            if (!string.IsNullOrEmpty(envShowComm) && bool.TryParse(envShowComm, out bool parsedShowComm))
-                showAllLLmComm = parsedShowComm;
-
-            string envTearDown = Environment.GetEnvironmentVariable("DefaultTearDown");
-            if (!string.IsNullOrEmpty(envTearDown) && bool.TryParse(envTearDown, out bool parsedTearDown))
-                defaultTearDown = parsedTearDown;
-        }
+   
 
         /// <summary>
         /// Salva as alterações. Sincroniza com o EditorPrefs apenas se a isolação estiver desativada.
@@ -248,6 +219,7 @@ namespace LaundryNDishes.Core
                 EditorPrefs.SetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
                 EditorPrefs.SetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl);
                 EditorPrefs.SetString(GlobalPrefPrefix + "LlmModel", llmModel);
+                EditorPrefs.SetInt(GlobalPrefPrefix + "MinRequestIntervalMs", minRequestIntervalMs);
                 EditorPrefs.SetString(GlobalPrefPrefix + "GgufModelFile", ggufModelFile);
                 EditorPrefs.SetString(GlobalPrefPrefix + "OnnxModelPath", onnxModelPath);
                 EditorPrefs.SetString(GlobalPrefPrefix + "TokenizerPath", tokenizerPath);
@@ -255,6 +227,10 @@ namespace LaundryNDishes.Core
                 EditorPrefs.SetInt(GlobalPrefPrefix + "MaxTokens", maxTokens);
                 EditorPrefs.SetInt(GlobalPrefPrefix + "MaxCorrections", maxCorrections);
                 EditorPrefs.SetInt(GlobalPrefPrefix + "MaxAttempts", maxAttempts);
+                EditorPrefs.SetInt(GlobalPrefPrefix + "MaxDepthOfEnhancedContext", maxDepthOfEnhancedContext);
+                EditorPrefs.SetInt(GlobalPrefPrefix + "MaxLoopOfTestEnhancement", maxLoopOfTestEnhancement);
+                EditorPrefs.SetBool(GlobalPrefPrefix + "EnableIntentionPrompt", enableIntentionPrompt);
+                EditorPrefs.SetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
             }
@@ -276,6 +252,109 @@ namespace LaundryNDishes.Core
         public void SetActiveDatabase(TestDatabase database)
         {
             activeDatabase = database;
+        }
+        
+        [Serializable]
+        private class LnDJsonConfig
+        {
+            public string llmApiKey;
+            public string providerType;
+            public string llmServerUrl;
+            public string llmModel;
+            public int minRequestIntervalMs;
+            public string ggufModelFile;
+            public string onnxModelPath;
+            public string tokenizerPath;
+            public float temperature;
+            public int maxTokens;
+            public int maxCorrections;
+            public int maxAttempts;
+            public int maxDepthOfEnhancedContext;
+            public int maxLoopOfTestEnhancement;
+            public bool enableIntentionPrompt;
+            public bool enableTestCase;
+            public bool showAllLLmComm;
+            public bool defaultTearDown;
+            public string csvReportPath;
+            public string promptRecordPath;
+        }
+
+        /// <summary>
+        /// Carrega e sobrescreve configurações a partir de um arquivo JSON.
+        /// Campos omitidos no JSON mantêm seus valores atuais.
+        /// </summary>
+        public bool LoadFromJson(string jsonFilePath)
+        {
+            if (string.IsNullOrEmpty(jsonFilePath) || !File.Exists(jsonFilePath))
+            {
+                Debug.LogWarning($"[LnD Config] Arquivo JSON não encontrado: {jsonFilePath}");
+                return false;
+            }
+
+            try
+            {
+                string jsonContent = File.ReadAllText(jsonFilePath);
+
+                // Inicializa o DTO com os valores atuais para preservar campos omitidos no JSON
+                var dto = new LnDJsonConfig
+                {
+                    llmApiKey = llmApiKey,
+                    providerType = providerType.ToString(),
+                    llmServerUrl = llmServerUrl,
+                    llmModel = llmModel,
+                    ggufModelFile = ggufModelFile,
+                    onnxModelPath = onnxModelPath,
+                    tokenizerPath = tokenizerPath,
+                    temperature = temperature,
+                    maxTokens = maxTokens,
+                    maxCorrections = maxCorrections,
+                    maxAttempts = maxAttempts,
+                    maxDepthOfEnhancedContext = maxDepthOfEnhancedContext,
+                    maxLoopOfTestEnhancement = maxLoopOfTestEnhancement,
+                    enableIntentionPrompt = enableIntentionPrompt,
+                    enableTestCase = enableTestCase,
+                    showAllLLmComm = showAllLLmComm,
+                    defaultTearDown = defaultTearDown,
+                    csvReportPath = CsvReportPath,
+                    promptRecordPath = PromptRecordPath
+                };
+
+                JsonUtility.FromJsonOverwrite(jsonContent, dto);
+
+                llmApiKey = dto.llmApiKey;
+                if (!string.IsNullOrEmpty(dto.providerType) && Enum.TryParse(dto.providerType, true, out LLMProviderType parsedProvider))
+                {
+                    providerType = parsedProvider;
+                }
+
+                llmServerUrl = dto.llmServerUrl;
+                llmModel = dto.llmModel;
+                ggufModelFile = dto.ggufModelFile;
+                onnxModelPath = dto.onnxModelPath;
+                tokenizerPath = dto.tokenizerPath;
+                temperature = dto.temperature;
+                maxTokens = dto.maxTokens;
+                maxCorrections = dto.maxCorrections;
+                maxAttempts = dto.maxAttempts;
+                maxDepthOfEnhancedContext = dto.maxDepthOfEnhancedContext;
+                maxLoopOfTestEnhancement = dto.maxLoopOfTestEnhancement;
+                enableIntentionPrompt = dto.enableIntentionPrompt;
+                enableTestCase = dto.enableTestCase;
+                showAllLLmComm = dto.showAllLLmComm;
+                defaultTearDown = dto.defaultTearDown;
+
+                // Campos exclusivos de execução via JSON
+                CsvReportPath = dto.csvReportPath ?? string.Empty;
+                PromptRecordPath = dto.promptRecordPath ?? string.Empty;
+
+                Debug.Log($"[LnD Config] Configurações carregadas com sucesso de: {jsonFilePath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[LnD Config] Erro ao carregar JSON '{jsonFilePath}': {ex.Message}");
+                return false;
+            }
         }
         
         

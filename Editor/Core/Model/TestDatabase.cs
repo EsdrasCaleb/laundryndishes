@@ -1,20 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using LaundryNDishes.Core;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
-using UnityEditor.TestTools.TestRunner.Api;
 
 namespace LaundryNDishes.Core
 {
     [CreateAssetMenu(fileName = "TestDatabase", menuName = "Laundry & Dishes/Test Database")]
     public class TestDatabase : ScriptableObject
     {
-        public List<GeneratedTestData> AllTests = new List<GeneratedTestData>();
+        public List<ClassTestGroup> Classes = new List<ClassTestGroup>();
 
         [HideInInspector] public string CurrentTargetClassName = "";
-        private Action _onTestExecutionFinished;
 
         private static TestDatabase _instance;
 
@@ -46,7 +44,6 @@ namespace LaundryNDishes.Core
             }
         }
 
-        // A Unity chama isso automaticamente SEMPRE que termina de compilar os códigos do projeto.
         [UnityEditor.Callbacks.DidReloadScripts]
         private static void OnScriptsReloaded()
         {
@@ -57,102 +54,347 @@ namespace LaundryNDishes.Core
             }
         }
 
-        /// <summary>
-        /// Varre o banco de dados procurando testes que têm o caminho do arquivo,
-        /// mas ainda não têm o MonoScript associado (porque acabaram de ser gerados).
-        /// </summary>
+        #region Hierarchy Lookup & Creation
+
+        public ClassTestGroup FindClassGroup(MonoScript targetScript)
+        {
+            if (targetScript == null) return null;
+            return Classes.FirstOrDefault(c => c.TargetScript == targetScript);
+        }
+
+        public ClassTestGroup GetOrCreateClassGroup(MonoScript targetScript)
+        {
+            if (targetScript == null) return null;
+
+            var classGroup = FindClassGroup(targetScript);
+            if (classGroup == null)
+            {
+                classGroup = new ClassTestGroup(targetScript);
+                Classes.Add(classGroup);
+            }
+
+            return classGroup;
+        }
+
+        public MethodTestGroup FindMethodGroup(MonoScript targetScript, string sutMethod)
+        {
+            if (targetScript == null || string.IsNullOrEmpty(sutMethod)) return null;
+
+            var classGroup = FindClassGroup(targetScript);
+            return classGroup?.Methods.FirstOrDefault(m => m.MethodName == sutMethod);
+        }
+
+        public MethodTestGroup GetOrCreateMethodGroup(MonoScript targetScript, string sutMethod, string intention = null)
+        {
+            var classGroup = GetOrCreateClassGroup(targetScript);
+            if (classGroup == null || string.IsNullOrEmpty(sutMethod)) return null;
+
+            var methodGroup = classGroup.Methods.FirstOrDefault(m => m.MethodName == sutMethod);
+            if (methodGroup == null)
+            {
+                methodGroup = new MethodTestGroup(sutMethod, intention ?? string.Empty);
+                classGroup.Methods.Add(methodGroup);
+            }
+            else if (!string.IsNullOrEmpty(intention) && string.IsNullOrEmpty(methodGroup.Intention))
+            {
+                methodGroup.Intention = intention;
+            }
+
+            return methodGroup;
+        }
+
+        #endregion
+
+        #region Add & Query GeneratedTestData
+
+        public GeneratedTestData AddGeneratedTestData(
+            MonoScript targetScript,
+            PromptContextData context,
+            MonoScript generatedTestScript = null)
+        {
+            if (targetScript == null || context == null || string.IsNullOrEmpty(context.TargetMethod))
+                return null;
+
+            return AddGeneratedTestData(
+                targetScript,
+                context.TargetMethod,
+                context.Intention,
+                context.CurrentTestCase,
+                context.RelatedPrefab,
+                context.RelatedScene,
+                context.RelatedObject,
+                context.IsPureCSharp,
+                generatedTestScript
+            );
+        }
+
+        public GeneratedTestData AddGeneratedTestData(
+            MonoScript targetScript,
+            string sutMethod,
+            string intention = null,
+            TestCaseData testCase = null,
+            GameObject relatedPrefab = null,
+            SceneAsset relatedScene = null,
+            GameObject relatedObject = null,
+            bool isEditMode = false,
+            MonoScript generatedTestScript = null)
+        {
+            var methodGroup = GetOrCreateMethodGroup(targetScript, sutMethod, intention);
+            if (methodGroup == null) return null;
+
+            var testEntry = methodGroup.GeneratedTests.FirstOrDefault(t =>
+                t.SutMethod == sutMethod &&
+                t.MatchesContext(testCase, relatedPrefab, relatedScene, relatedObject, matchAnyTestCaseWhenNull: false));
+
+            if (testEntry == null)
+            {
+                testEntry = new GeneratedTestData(
+                    targetScript,
+                    sutMethod,
+                    generatedTestScript,
+                    isEditMode,
+                    testCase,
+                    relatedPrefab,
+                    relatedScene,
+                    relatedObject
+                );
+                methodGroup.GeneratedTests.Add(testEntry);
+            }
+            else
+            {
+                testEntry.IsEditMode = isEditMode;
+                if (testCase != null && testCase.HasContent)
+                {
+                    testEntry.testCase = testCase.Clone();
+                }
+                if (generatedTestScript != null)
+                {
+                    testEntry.GeneratedTestScript = generatedTestScript;
+                }
+            }
+
+            return testEntry;
+        }
+
+        public GeneratedTestData FindGeneratedTestData(
+            MonoScript targetScript,
+            PromptContextData context,
+            bool matchAnyTestCaseWhenNull = false)
+        {
+            if (targetScript == null || context == null || string.IsNullOrEmpty(context.TargetMethod))
+                return null;
+
+            return FindGeneratedTestData(
+                targetScript,
+                context.TargetMethod,
+                context.CurrentTestCase,
+                context.RelatedPrefab,
+                context.RelatedScene,
+                context.RelatedObject,
+                matchAnyTestCaseWhenNull
+            );
+        }
+
+        public GeneratedTestData FindGeneratedTestData(
+            MonoScript targetScript,
+            string sutMethod,
+            TestCaseData testCase = null,
+            GameObject relatedPrefab = null,
+            SceneAsset relatedScene = null,
+            GameObject relatedObject = null,
+            bool matchAnyTestCaseWhenNull = false)
+        {
+            var methodGroup = FindMethodGroup(targetScript, sutMethod);
+            if (methodGroup == null) return null;
+
+            return methodGroup.GeneratedTests.FirstOrDefault(t =>
+                t.SutMethod == sutMethod &&
+                t.MatchesContext(testCase, relatedPrefab, relatedScene, relatedObject, matchAnyTestCaseWhenNull));
+        }
+
+        public List<GeneratedTestData> FindGeneratedTestsForContext(
+            MonoScript targetScript,
+            PromptContextData context,
+            bool onlyValid = true,
+            bool matchAnyTestCaseWhenNull = true)
+        {
+            var results = new List<GeneratedTestData>();
+            if (targetScript == null || context == null || string.IsNullOrEmpty(context.TargetMethod))
+                return results;
+
+            var methodGroup = FindMethodGroup(targetScript, context.TargetMethod);
+            if (methodGroup == null) return results;
+
+            foreach (var test in methodGroup.GeneratedTests)
+            {
+                if (test.SutMethod != context.TargetMethod) continue;
+                if (onlyValid && !test.HasValidTest) continue;
+
+                if (test.MatchesContext(
+                    context.CurrentTestCase,
+                    context.RelatedPrefab,
+                    context.RelatedScene,
+                    context.RelatedObject,
+                    matchAnyTestCaseWhenNull))
+                {
+                    results.Add(test);
+                }
+            }
+
+            return results;
+        }
+
+        public bool HasTest(
+            MonoScript targetScript,
+            PromptContextData context,
+            bool matchAnyTestCaseWhenNull = true)
+        {
+            return FindGeneratedTestsForContext(
+                targetScript,
+                context,
+                onlyValid: true,
+                matchAnyTestCaseWhenNull: matchAnyTestCaseWhenNull).Count > 0;
+        }
+
+        public bool HasTest(
+            MonoScript targetScript,
+            string sutMethod,
+            TestCaseData testCase = null,
+            GameObject relatedPrefab = null,
+            SceneAsset relatedScene = null,
+            GameObject relatedObject = null,
+            bool matchAnyTestCaseWhenNull = true)
+        {
+            var methodGroup = FindMethodGroup(targetScript, sutMethod);
+            if (methodGroup == null) return false;
+
+            return methodGroup.GeneratedTests.Exists(t =>
+                t.SutMethod == sutMethod &&
+                t.HasValidTest &&
+                t.MatchesContext(testCase, relatedPrefab, relatedScene, relatedObject, matchAnyTestCaseWhenNull));
+        }
+
+        public List<GeneratedTestData> GetAllGeneratedTestData()
+        {
+            var all = new List<GeneratedTestData>();
+            foreach (var classGroup in Classes)
+            {
+                if (classGroup.Methods == null) continue;
+                foreach (var methodGroup in classGroup.Methods)
+                {
+                    if (methodGroup.GeneratedTests != null)
+                    {
+                        all.AddRange(methodGroup.GeneratedTests);
+                    }
+                }
+            }
+            return all;
+        }
+
+        #endregion
+
+        #region Synchronization
+
         public void ResolvePendingScripts()
         {
             bool needsSave = false;
 
-            for (int i = AllTests.Count - 1; i >= 0; i--)
+            for (int ci = Classes.Count - 1; ci >= 0; ci--)
             {
-                var test = AllTests[i];
-
-                // Se falta o MonoScript, mas temos o caminho salvo...
-                if (test.GeneratedTestScript == null && !string.IsNullOrEmpty(test.GeneratedTestFilePath))
+                var classGroup = Classes[ci];
+                if (classGroup.Methods == null)
                 {
-                    // 1. Verifica se o arquivo físico realmente existe no disco
-                    if (!System.IO.File.Exists(test.GeneratedTestFilePath))
-                    {
-                        Debug.LogWarning($"[TestDatabase] O arquivo de teste '{test.GeneratedTestFilePath}' não foi encontrado. Removendo entrada órfã.");
-                        AllTests.RemoveAt(i);
-                        needsSave = true;
-                        continue; // Pula o resto e vai para a próxima iteração
-                    }
-
-                    // 2. Agora é 100% seguro tentar carregar o arquivo (ele existe e a Unity já compilou!)
-                    var scriptAsset = AssetDatabase.LoadAssetAtPath<MonoScript>(test.GeneratedTestFilePath);
-
-                    if (scriptAsset != null)
-                    {
-                        test.GeneratedTestScript = scriptAsset;
-                        needsSave = true;
-                    }
+                    classGroup.Methods = new List<MethodTestGroup>();
+                    continue;
                 }
 
-                // =================================================================================
-                // ADIÇÃO: ATUALIZAÇÃO DE FORMATOS ANTIGOS E SINCRONIZAÇÃO DE INDIVIDUAL TESTS
-                // =================================================================================
-                if (test.GeneratedTestScript != null)
+                for (int mi = classGroup.Methods.Count - 1; mi >= 0; mi--)
                 {
-                    System.Type scriptType = test.GeneratedTestScript.GetClass();
-                    if (scriptType != null)
+                    var methodGroup = classGroup.Methods[mi];
+                    if (methodGroup.GeneratedTests == null)
                     {
-                        // Garante que a lista não esteja nula caso venha de um estado antigo desserializado
-                        if (test.IndividualTests == null)
+                        methodGroup.GeneratedTests = new List<GeneratedTestData>();
+                        continue;
+                    }
+
+                    for (int i = methodGroup.GeneratedTests.Count - 1; i >= 0; i--)
+                    {
+                        var test = methodGroup.GeneratedTests[i];
+
+                        if (test.GeneratedTestScript == null && !string.IsNullOrEmpty(test.GeneratedTestFilePath))
                         {
-                            test.IndividualTests = new List<IndividualTestResult>();
-                        }
-
-                        var currentMethods = scriptType.GetMethods(System.Reflection.BindingFlags.Public |
-                                                                  System.Reflection.BindingFlags.Instance |
-                                                                  System.Reflection.BindingFlags.Static);
-
-                        string className = scriptType.FullName ?? scriptType.Name;
-                        var updatedList = new List<IndividualTestResult>();
-
-                    // Consome a filtragem inteligente e centralizada do utilitário
-                        foreach (var method in ScriptMethodAnalyzer.GetTestMethods(scriptType))
-                        {
-                            string testName = method.Name;
-                            string fullName = $"{className}.{testName}";
-
-                            // Tenta reaproveitar o teste antigo se ele já existia na lista
-                            var existingTest = test.IndividualTests.Find(it => it.MethodName == testName);
-
-                            if (existingTest != null)
+                            if (!File.Exists(test.GeneratedTestFilePath))
                             {
-                                existingTest.FullName = fullName; // Atualiza o FullName caso tenha mudado namespace/classe
-                                updatedList.Add(existingTest);
+                                Debug.LogWarning($"[TestDatabase] O arquivo de teste '{test.GeneratedTestFilePath}' não foi encontrado. Removendo entrada órfã.");
+                                methodGroup.GeneratedTests.RemoveAt(i);
+                                needsSave = true;
+                                continue;
                             }
-                            else
+
+                            var scriptAsset = AssetDatabase.LoadAssetAtPath<MonoScript>(test.GeneratedTestFilePath);
+                            if (scriptAsset != null)
                             {
-                                // Detectou um teste novo criado no arquivo ou migração de formato antigo
-                                updatedList.Add(new IndividualTestResult
-                                {
-                                    MethodName = testName,
-                                    FullName = fullName,
-                                    Status = SingleTestStatus.Unknown
-                                });
+                                test.GeneratedTestScript = scriptAsset;
                                 needsSave = true;
                             }
                         }
 
-                        // Se o tamanho diferir, significa que testes antigos foram deletados do arquivo físico
-                        if (test.IndividualTests.Count != updatedList.Count)
+                        if (test.GeneratedTestScript != null)
                         {
-                            needsSave = true;
-                        }
+                            Type scriptType = test.GeneratedTestScript.GetClass();
+                            if (scriptType != null)
+                            {
+                                if (test.IndividualTests == null)
+                                    test.IndividualTests = new List<IndividualTestResult>();
 
-                        test.IndividualTests = updatedList;
+                                string className = scriptType.FullName ?? scriptType.Name;
+                                var updatedList = new List<IndividualTestResult>();
+
+                                foreach (var method in ScriptMethodAnalyzer.GetTestMethods(scriptType))
+                                {
+                                    string testName = method.Name;
+                                    string fullName = $"{className}.{testName}";
+
+                                    var existingTest = test.IndividualTests.Find(it => it.MethodName == testName);
+                                    if (existingTest != null)
+                                    {
+                                        existingTest.FullName = fullName;
+                                        updatedList.Add(existingTest);
+                                    }
+                                    else
+                                    {
+                                        updatedList.Add(new IndividualTestResult
+                                        {
+                                            MethodName = testName,
+                                            FullName = fullName,
+                                            Status = SingleTestStatus.Unknown
+                                        });
+                                        needsSave = true;
+                                    }
+                                }
+
+                                if (test.IndividualTests.Count != updatedList.Count)
+                                    needsSave = true;
+
+                                test.IndividualTests = updatedList;
+                            }
+                        }
+                    }
+
+                    if (methodGroup.GeneratedTests.Count == 0)
+                    {
+                        classGroup.Methods.RemoveAt(mi);
+                        needsSave = true;
                     }
                 }
-                // =================================================================================
-                // FIM DA ADIÇÃO
-                // =================================================================================
+
+                if (classGroup.Methods.Count == 0)
+                {
+                    Classes.RemoveAt(ci);
+                    needsSave = true;
+                }
             }
-            // Salva o banco de dados apenas se alguma referência nova foi conectada
+
             if (needsSave)
             {
                 EditorUtility.SetDirty(this);
@@ -161,12 +403,6 @@ namespace LaundryNDishes.Core
             }
         }
 
-        public bool HasTestForMethod(MonoScript targetScript, string method)
-        {
-            if (targetScript == null || string.IsNullOrEmpty(method)) return false;
-
-            // Verifica se existe algum teste na lista para este script e este método
-            return AllTests.Exists(t => t.TargetScript == targetScript && t.SutMethod == method);
-        }
+        #endregion
     }
 }

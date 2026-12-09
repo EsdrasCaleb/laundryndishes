@@ -58,7 +58,7 @@ namespace LaundryNDishes.Core
                 string methodFullName = result.Test.FullName;
                 string methodName = result.Test.Name;
 
-                foreach (var testData in db.AllTests)
+                foreach (var testData in db.GetAllGeneratedTestData())
                 {
                     if (testData.GeneratedTestScript != null)
                     {
@@ -74,7 +74,7 @@ namespace LaundryNDishes.Core
                                 testData.IndividualTests.Add(testRecord);
                             }
 
-                            testRecord.Status = result.TestStatus switch
+                            var newStatus = result.TestStatus switch
                             {
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Passed => SingleTestStatus.Passed,
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Failed => SingleTestStatus.Failed,
@@ -82,6 +82,13 @@ namespace LaundryNDishes.Core
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Skipped => SingleTestStatus.Skipped,
                                 _ => SingleTestStatus.Unknown
                             };
+                            testRecord.Status = newStatus;
+
+                            // Mark as hasPassedBefore if this test has now passed
+                            if (newStatus == SingleTestStatus.Passed)
+                            {
+                                testRecord.hasPassedBefore = true;
+                            }
 
                             dbNeedsSave = true;
                         }

@@ -11,9 +11,9 @@ namespace LaundryNDishes.UI
     {
         private static string _connectionTestResult = "Waiting for test...";
         private static bool _isTestingConnection = false;
-        
+
         // Controls the open/closed state of the shareable settings box
-        private static bool _globalSettingsFoldout = true; 
+        private static bool _globalSettingsFoldout = true;
 
         // Instância estática do nosso downloader de backend
         private static LlamaCppBackendDownloader _backendDownloader;
@@ -31,13 +31,13 @@ namespace LaundryNDishes.UI
         public override void OnGUI(string searchContext)
         {
             var config = LnDConfig.instance;
-            
-            
+
+
             // --------------------------------------------------------------------------
             // Start change detection and Undo tracking
-            EditorGUI.BeginChangeCheck(); 
+            EditorGUI.BeginChangeCheck();
             Undo.RecordObject(config, "Modify Laundry & Dishes Settings");
-            
+
             // Inicializa o downloader sob demanda e escuta o progresso para repintar a UI
             if (_backendDownloader == null)
             {
@@ -49,9 +49,9 @@ namespace LaundryNDishes.UI
                     if (window != null) window.Repaint();
                 };
             }
-            
+
             EditorGUILayout.Space(5);
-            
+
             // --- SETUP WIZARD BUTTON ---
             GUI.backgroundColor = new Color(0.2f, 0.6f, 1f); // Azul sutil
             if (GUILayout.Button("Open Setup Wizard", GUILayout.Height(30)))
@@ -59,7 +59,7 @@ namespace LaundryNDishes.UI
                 LnDSetupWizard.ShowWindow();
             }
             GUI.backgroundColor = Color.white; // Reseta a cor
-            
+
             EditorGUILayout.Space(15);
             if (config.TermsShown)
             {
@@ -107,10 +107,10 @@ namespace LaundryNDishes.UI
 
             // --- STORAGE SCOPE CONFIGURATION ---
             EditorGUILayout.LabelField("Storage Scope Configuration", EditorStyles.boldLabel);
-            
+
             config.UseProjectSettingsOnly = EditorGUILayout.ToggleLeft(
-                new GUIContent("Isolate Settings to this Project Only", 
-                "If checked, ignores the global machine EditorPrefs and saves everything (including API keys) strictly to the local ProjectSettings.asset file."), 
+                new GUIContent("Isolate Settings to this Project Only",
+                "If checked, ignores the global machine EditorPrefs and saves everything (including API keys) strictly to the local ProjectSettings.asset file."),
                 config.UseProjectSettingsOnly
             );
 
@@ -128,7 +128,7 @@ namespace LaundryNDishes.UI
             // --- FOLDABLE GROUP FOR CORE CONFIG (AFFECTED BY SCOPE) ---
             string foldoutTitle = $"Core Configuration Data (Current Scope: {(config.UseProjectSettingsOnly ? "Project Isolated" : "Machine Global")})";
             _globalSettingsFoldout = EditorGUILayout.Foldout(_globalSettingsFoldout, foldoutTitle, true);
-            
+
             if (_globalSettingsFoldout)
             {
                 EditorGUILayout.BeginVertical("box");
@@ -158,19 +158,23 @@ namespace LaundryNDishes.UI
                         config.LlmServerUrl = EditorGUILayout.TextField("Server URL", config.LlmServerUrl);
                         config.LlmModel = EditorGUILayout.TextField("Model Name", config.LlmModel);
                         config.LlmApiKey = EditorGUILayout.PasswordField("API Key", config.LlmApiKey);
+                        config.MinRequestIntervalMs = Mathf.Max(0, EditorGUILayout.IntField(
+                            new GUIContent("Min Request Interval (ms)", "Minimum time in milliseconds between the start of one request and the next (0 = disabled)."),
+                            config.MinRequestIntervalMs
+                        ));
                         break;
-                    
+
                     case LLMProviderType.LlamaCppDirect:
                         EditorGUILayout.HelpBox("Direct Llama.cpp execution runs locally on your machine.", MessageType.Info);
-                        
+
                         // 1. SELEÇÃO DE HARDWARE AUTOMÁTICA
                         EditorGUILayout.Space(5);
                         EditorGUILayout.LabelField("Hardware Backend Setup", EditorStyles.boldLabel);
 
-                        
+
                         // Verifica se o instalado é diferente do presente ou se nunca foi bootstrappado
                         bool isDifferentBackend = (config.DetectedHardware != config.ActiveHardwareBackend);
-                        
+
                         EditorGUILayout.Space(3);
 
                         if (_backendDownloader.IsDownloading)
@@ -178,7 +182,7 @@ namespace LaundryNDishes.UI
                             // Mostra a barra de progresso em tempo real se estiver baixando
                             Rect progressRect = EditorGUILayout.GetControlRect(false, 20);
                             EditorGUI.ProgressBar(progressRect, _backendDownloader.Progress, _backendDownloader.StatusMessage);
-                            
+
                             GUI.backgroundColor = Color.red;
                             if (GUILayout.Button("Cancel Download"))
                             {
@@ -189,11 +193,11 @@ namespace LaundryNDishes.UI
                         else
                         {
                             EditorGUILayout.BeginHorizontal();
-                            
+
                             // A) BOTÃO PRINCIPAL (ocupa o espaço restante)
                             GUI.enabled = isDifferentBackend;
                             string buttonText = isDifferentBackend ? $"Switch to {config.DetectedHardware} Backend" : "Updated";
-                                
+
                             if (GUILayout.Button(buttonText, GUILayout.Height(25)))
                             {
                                 _backendDownloader.StartSession();
@@ -206,30 +210,30 @@ namespace LaundryNDishes.UI
                             {
                                 config.UpdateBestBackend();
                             }
-                            
+
                             EditorGUILayout.EndHorizontal();
                         }
-                        
+
                         EditorGUILayout.Space(10);
 
                         // 2. BUSCA DO ARQUIVO GGUF DO MODELO VIA SELETOR DO SISTEMA
                         EditorGUILayout.LabelField("Model Path Configuration", EditorStyles.boldLabel);
                         EditorGUILayout.BeginHorizontal();
-                        
+
                         config.GgufModelFile = EditorGUILayout.TextField("GGUF Model File Path", config.GgufModelFile);
-                        
+
                         if (GUILayout.Button("Browse...", GUILayout.Width(75)))
                         {
                             string initialDir = !string.IsNullOrEmpty(config.GgufModelFile) ? Path.GetDirectoryName(config.GgufModelFile) : "";
                             string selectedPath = EditorUtility.OpenFilePanel("Select GGUF Model File", initialDir, "gguf");
-                            
+
                             if (!string.IsNullOrEmpty(selectedPath))
                             {
                                 config.GgufModelFile = selectedPath;
                                 GUI.FocusControl(null);
                             }
                         }
-                        
+
                         if (!string.IsNullOrEmpty(config.GgufModelFile))
                         {
                             GUI.backgroundColor = new Color(1f, 0.4f, 0.4f);
@@ -240,7 +244,7 @@ namespace LaundryNDishes.UI
                             }
                             GUI.backgroundColor = Color.white;
                         }
-                        
+
                         EditorGUILayout.EndHorizontal();
                         break;
                 }
@@ -260,11 +264,20 @@ namespace LaundryNDishes.UI
                 config.MaxTokens = EditorGUILayout.IntField("Max Tokens", config.MaxTokens);
                 config.MaxAttempts = EditorGUILayout.IntField("Max Attempts (Per Test)", config.MaxAttempts);
                 config.MaxCorrections = EditorGUILayout.IntField("Max Corrections (Per Attempt)", config.MaxCorrections);
+                config.MaxDepthOfEnhancedContext = EditorGUILayout.IntField("Max Depth of Enhanced Context (0 to disable)", config.MaxDepthOfEnhancedContext);
+                config.MaxLoopOfTestEnhancement = EditorGUILayout.IntField("Max Loop of Test Enhancement (0 to disable)", config.MaxLoopOfTestEnhancement);
+
+                EditorGUILayout.Space(5);
+                EditorGUILayout.LabelField("Pipeline Stages", EditorStyles.miniBoldLabel);
+                config.EnableIntentionPrompt = EditorGUILayout.Toggle("Enable Intention Prompt", config.EnableIntentionPrompt);
+                config.EnableTestCase = EditorGUILayout.Toggle("Enable Test Case", config.EnableTestCase);
+
+                EditorGUILayout.Space(5);
                 config.ShowAllLLmComm = EditorGUILayout.Toggle("Show LLM Communications", config.ShowAllLLmComm);
                 config.DefaultTearDown = EditorGUILayout.Toggle("Force Default TearDown", config.DefaultTearDown);
 
                 EditorGUILayout.Space(5);
-                EditorGUILayout.EndVertical(); 
+                EditorGUILayout.EndVertical();
             }
 
             // ==========================================================================
@@ -272,21 +285,21 @@ namespace LaundryNDishes.UI
             // ==========================================================================
             EditorGUILayout.Space(25);
             EditorGUILayout.LabelField("Test & Assembly Configuration", EditorStyles.boldLabel);
-            
+
             EditorGUILayout.HelpBox("Drag or Select the Assembly Definition (.asmdef) files from your project here.\n", MessageType.Info);
 
             config.MainProjectAssembly = EditorGUILayout.ObjectField("Project Assembly (Runtime)", config.MainProjectAssembly, typeof(UnityEditorInternal.AssemblyDefinitionAsset), false) as UnityEditorInternal.AssemblyDefinitionAsset;
             config.PlayModeTestAssembly = EditorGUILayout.ObjectField("Play Mode Tests Assembly", config.PlayModeTestAssembly, typeof(UnityEditorInternal.AssemblyDefinitionAsset), false) as UnityEditorInternal.AssemblyDefinitionAsset;
             config.EditorTestAssembly = EditorGUILayout.ObjectField("Editor Tests Assembly", config.EditorTestAssembly, typeof(UnityEditorInternal.AssemblyDefinitionAsset), false) as UnityEditorInternal.AssemblyDefinitionAsset;
-            
+
 
             EditorGUILayout.Space(10);
             EditorGUILayout.LabelField(new GUIContent("Custom Templates Folder (Optional)", "Leave blank to use the plugin's default templates."));
-       
+
             config.CustomTemplatesFolder = EditorGUILayout.ObjectField(
-                "Template Folder", 
-                config.CustomTemplatesFolder, 
-                typeof(DefaultAsset), 
+                "Template Folder",
+                config.CustomTemplatesFolder,
+                typeof(DefaultAsset),
                 false
             ) as DefaultAsset;
 
@@ -307,7 +320,7 @@ namespace LaundryNDishes.UI
                 TelemetryDisableFlow();
             }
         }
-        
+
         private static void TelemetryEnableFlow()
         {
             var pending = TelemetryQueue.GetPending();
@@ -332,7 +345,7 @@ namespace LaundryNDishes.UI
                 }
             }
         }
-        
+
         private static void TelemetryDisableFlow()
         {
             bool confirmDelete = EditorUtility.DisplayDialog(
@@ -389,7 +402,7 @@ namespace LaundryNDishes.UI
             catch (System.Exception ex) { _connectionTestResult = $"Failed. Exception: {ex.Message}"; }
             finally { _isTestingConnection = false; }
         }
-        
-       
+
+
     }
 }

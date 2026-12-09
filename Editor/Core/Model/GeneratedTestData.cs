@@ -1,50 +1,104 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEngine; // Necessário para MonoScript
+using UnityEngine;
 
-//TODO refatorar em duas estruras uma para guardar o metodo e sua itenção e outra para a  teste suite com test cases e associated objects
 namespace LaundryNDishes.Core
 {
-
-    [Serializable] // Essencial para que a Unity possa salvar essa classe dentro de um ScriptableObject
+    [Serializable]
     public class GeneratedTestData
     {
-        [Tooltip("O script que foi alvo da geração de testes.")]
-        public MonoScript TargetScript;
-
-        [Tooltip("O método (System Under Test) para o qual o teste foi gerado.")]
-        public string SutMethod;
-
         [HideInInspector]
         public string GeneratedTestFilePath;
 
-        [Tooltip("O arquivo de script de teste que foi gerado. A referência não quebra se o arquivo for renomeado.")]
-        public MonoScript GeneratedTestScript;
-        
-        [Tooltip("Test Type.")]
-        public TestType type;
+        [Tooltip("O script alvo (SUT) que este teste verifica.")]
+        public MonoScript TargetScript;
 
-        public int numberOfTests => IndividualTests.Count;
-        public int passedTestCount => IndividualTests.Count(test => test.Status == SingleTestStatus.Passed);
+        [Tooltip("O nome do método alvo (SUT) sendo testado.")]
+        public string SutMethod;
+
+        [Tooltip("O arquivo de script de teste que foi gerado.")]
+        public MonoScript GeneratedTestScript;
+
+        [Tooltip("Define se o teste roda em EditMode (C# puro) ou PlayMode.")]
+        public bool IsEditMode;
+
+        [Tooltip("Definição estruturada do Test Case (pode ser gerada pela IA ou criada manualmente).")]
+        public TestCaseData testCase = new TestCaseData();
+
+        [Tooltip("Prefab asset relacionado a este teste.")]
+        public GameObject relatedPrefab;
+
+        [Tooltip("SceneAsset relacionado a este teste.")]
+        public SceneAsset relatedScene;
+
+        [Tooltip("Referência persistível ao GameObject de cena relacionado a este teste.")]
+        public SceneObjectReference relatedObject;
+
+        public int numberOfTests => IndividualTests != null ? IndividualTests.Count : 0;
+        public int passedTestCount => IndividualTests != null
+            ? IndividualTests.Count(test => test.Status == SingleTestStatus.Passed)
+            : 0;
+
+        public bool HasValidTest =>
+            GeneratedTestScript != null ||
+            (!string.IsNullOrEmpty(GeneratedTestFilePath) && File.Exists(GeneratedTestFilePath));
 
         [Tooltip("Indica se este teste já foi executado na rodada atual.")]
         public bool WasExecuted;
 
         public List<IndividualTestResult> IndividualTests = new List<IndividualTestResult>();
 
-        public GeneratedTestData(MonoScript script, string sutMethod, TestType type)
-            : this(script, sutMethod, type, null, false)
-        {
-        }
+        public GeneratedTestData() { }
 
-        public GeneratedTestData(MonoScript script, string sutMethod, TestType testType, MonoScript generatedTestScript, bool passedInLastExecution)
+        public GeneratedTestData(
+            MonoScript script,
+            string sutMethod,
+            MonoScript generatedTestScript = null,
+            bool isEditMode = false,
+            TestCaseData testCase = null,
+            GameObject relatedPrefab = null,
+            SceneAsset relatedScene = null,
+            GameObject relatedObject = null)
         {
             TargetScript = script;
             SutMethod = sutMethod;
-            type = testType;
             GeneratedTestScript = generatedTestScript;
+            IsEditMode = isEditMode;
+            this.testCase = testCase != null ? testCase.Clone() : new TestCaseData();
+            this.relatedPrefab = relatedPrefab;
+            this.relatedScene = relatedScene;
+            this.relatedObject = SceneObjectReference.FromGameObject(relatedObject);
+        }
+
+        public bool MatchesContext(
+            TestCaseData targetTestCase,
+            GameObject prefab,
+            SceneAsset scene,
+            GameObject sceneObject,
+            bool matchAnyTestCaseWhenNull = false)
+        {
+            bool targetHasContent = targetTestCase != null && targetTestCase.HasContent;
+            bool currentHasContent = testCase != null && testCase.HasContent;
+
+            bool testCaseMatches;
+            if (!targetHasContent)
+            {
+                testCaseMatches = matchAnyTestCaseWhenNull || !currentHasContent;
+            }
+            else
+            {
+                testCaseMatches = currentHasContent && testCase.Matches(targetTestCase);
+            }
+
+            if (!testCaseMatches) return false;
+            if (relatedPrefab != prefab) return false;
+            if (relatedScene != scene) return false;
+            if (!relatedObject.Matches(sceneObject)) return false;
+
+            return true;
         }
     }
 }
