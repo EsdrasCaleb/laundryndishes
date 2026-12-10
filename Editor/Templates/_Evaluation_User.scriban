@@ -1,5 +1,19 @@
-Review the following Test Suite generated for the method {{ target_method }} in the class {{ sut_class }}.
+Review the following Test Suite generated for the method `{{ target_method }}`.
 
+SUT SOURCE CODE:
+```csharp
+{{ sut_class }}
+
+```
+{{ if enhanced_context }}
+ADDITIONAL CONTEXT FROM RELATED PROJECT CLASSES:
+```csharp
+{{ for ctx in enhanced_context }}
+{{ ctx }}
+
+{{ end }}
+```
+{{ end }}
 TARGET INTENTION:
 {{ intention }}
 
@@ -8,10 +22,42 @@ SPECIFIC TEST CASE:
 {{ current_test_case }}
 {{ end }}
 
+{{ if associated_scene || associated_prefab || associated_object }}
+REQUIRED CONTEXT ENVIRONMENT (MANDATORY SETUP — MUST BE PRESERVED):
+{{ if associated_scene }}- Associated Scene: {{ associated_scene }} (The test MUST load this scene using SceneManager.LoadScene){{ end }}
+{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} (The test MUST use this prefab){{ end }}
+{{ if associated_object }}- Associated Object: {{ associated_object }} (The test MUST locate and use this GameObject from the loaded scene or prefab.){{ end }}
+{{ end }}
+
 CURRENT TEST SUITE CODE:
+
 ```csharp
 {{ code }}
+
 ```
-Analyze the code. Are there any missing edge cases, assertions, or improper setups based on the target intention?
-If it requires improvements, list the exact actionable steps.
-If it is completely fine as is, output exactly: NO_IMPROVEMENT_NEEDED
+
+TASK:
+Analyze the test suite against the SUT source code, target intention, required context environment, and test case (if provided).
+Check for real defects: missing assertions, uncovered edge cases, compilation/visibility issues (e.g., calling private methods), improper Unity lifecycle handling, or logic errors.
+Do NOT rewrite the C# code.
+
+OUTPUT FORMAT:
+Return ONLY a valid JSON object inside a single json code block matching this exact schema:
+
+```json
+{
+  "status": "NO_IMPROVEMENT_NEEDED | NEEDS_IMPROVEMENT",
+  "refinements": [
+    "Concrete, actionable instruction describing one specific fix or missing test"
+  ]
+}
+
+```
+
+RULES:
+
+* If the test suite is complete and accurate, set `"status"` to `"NO_IMPROVEMENT_NEEDED"` and `"refinements"` to `[]`.
+* If changes are required, set `"status"` to `"NEEDS_IMPROVEMENT"` and list each actionable instruction as a separate string in `"refinements"`.
+* Do NOT flag SceneManager.LoadScene, GameObject.Find, or prefab instantiation as fragile/slow when they match the REQUIRED CONTEXT ENVIRONMENT.
+* Do NOT suggest calling private methods or Unity lifecycle methods (Awake, Start, Update, FixedUpdate, OnTriggerEnter, etc.) directly; instead, suggest triggering them through Unity engine actions (scene loading, GameObject instantiation/activation, frame updates, or physics simulation).
+* Never include C# code blocks or text outside the `json` block.

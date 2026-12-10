@@ -92,6 +92,8 @@ namespace LaundryNDishes.Core
         public TestDatabase ActiveDatabase { get => activeDatabase; private set => activeDatabase = value; }
         public string CsvReportPath { get; set; } = string.Empty;
         public string PromptRecordPath { get; set; } = string.Empty;
+        public string ReportTempString { get; set; } = string.Empty;
+        public float CorrectionTemperature { get; set; } = 0.0f;
         /// <summary>
         /// Define qual backend nativo do Llama.cpp está carregado na máquina atual. O padrão é CPU_AVX2.
         /// </summary>

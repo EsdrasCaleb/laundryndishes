@@ -16,9 +16,10 @@ ADDITIONAL CONTEXT:
 {{ end }}
 
 {{ if associated_scene || associated_prefab }}
-CONTEXT ENVIRONMENT:
-{{ if associated_scene }}- Associated Scene: {{ associated_scene }}{{ end }}
-{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }}{{ end }}
+Context Environment:
+{{ if associated_scene }}- Associated Scene: {{ associated_scene }} {{ end }}
+{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} {{ end }}
+{{ if associated_object }}- Associated Object:  {{ associated_object }} {{ end }}
 {{ end }}
 
 TARGET METHOD: {{ target_method }}

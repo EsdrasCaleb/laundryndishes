@@ -1,15 +1,10 @@
 The previously generated Unity Test Framework code failed to compile.
+You are fixing a unit test file only. Do not modify production code.
 
-You are fixing a unit test file only.
-
-Do not modify production code.
-
-CODE WITH ERRORS:
-{{code}}
-
-COMPILATION ERRORS:
-{{errors}}
-
+SUT SOURCE CODE (REFERENCE ONLY — DO NOT MODIFY):
+```csharp
+{{ sut_class }}
+```
 {{ if sut_related_methods }}
 Additional context from the system under test:
 
@@ -19,35 +14,39 @@ Additional context from the system under test:
 
 {{ end }}
 ```
-
 {{ end }}
+{{ if target_method || intention }}
+TEST INTENT:
+{{ if target_method }}- Target Method: {{ target_method }}{{ end }}
+{{ if intention }}- Objective: {{ intention }}{{ end }}
+{{ end }}
+{{ if associated_scene || associated_prefab || associated_object }}
+REQUIRED CONTEXT ENVIRONMENT (PRESERVE THIS SETUP):
+{{ if associated_scene }}- Associated Scene: {{ associated_scene }}{{ end }}
+{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }}{{ end }}
+{{ if associated_object }}- Associated Object: {{ associated_object }}{{ end }}
+{{ end }}
+CODE WITH COMPILATION ERRORS:
+```csharp
+{{code}}
+```
+COMPILATION ERRORS:
+{{ errors }}
 
-Your task is to fix the code so it compiles.
+TASK:
+Fix the compilation errors in the test code using the exact types, fields, and method signatures shown in the SUT source code and related context.
 
-Rules:
+RULES:
+* Fix all compilation errors without changing production code.
+* Do NOT create new classes, structs, interfaces, mocks, or fake replacements of production types.
+* Do NOT invent properties, fields, or methods that are not present in the provided SUT or context.
+* Preserve the original test intent, required context environment, and assertions whenever possible.
+* Do NOT leave the test broken at runtime (e.g., do not clear a field after Awake has already run and still assert it is non-null).
 
-Fix compilation errors.
+UNITY RULES:
+* Do NOT call private methods or Unity lifecycle/event methods (Awake, Start, Update, FixedUpdate, OnTriggerEnter, etc.) directly; trigger them through Unity engine actions (scene loading, GameObject instantiation/activation, frame updates via yield return null, or physics simulation).
+* If the test depends on collisions, triggers, or physics, simulate them using GameObjects, colliders, rigidbodies, and frame updates.
 
-Do NOT create new classes or reimplement existing classes.
-
-Do NOT implement mock versions of production classes.
-
-Do NOT invent properties, fields, or methods that are not present in the provided code or context.
-
-Modify only the test code when necessary.
-
-Preserve the original test intent.
-
-Keep the assertions whenever possible.
-
-Unity rules:
-
-Do not call Unity lifecycle or event methods directly (Start, Update, OnTriggerEnter, etc.).
-
-If the test depends on collisions, triggers, or physics, simulate them using GameObjects, colliders, rigidbodies, and frame updates.
-
-Output rules:
-
-Return only the corrected C# code.
-
-Return exactly one `csharp` code block.
+OUTPUT FORMAT:
+* Return ONLY the corrected C# code inside a single csharp code block.
+* No explanations or extra text.

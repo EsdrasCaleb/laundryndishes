@@ -27,22 +27,21 @@ namespace LaundryNDishes.Core
 
         public async Task<LLMResponse> GetResponseAsync(LLMRequestData requestData, bool debug = false, CancellationToken cancellationToken = default)
         {
-            var config = requestData.Config;
             try
             {
                 // 0. Aborta imediatamente se o usuário já clicou em cancelar antes de começar
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // 0.5. Aguarda o intervalo mínimo entre requisições, se configurado (> 0 ms)
-                await EnforceRateLimitAsync(config.MinRequestIntervalMs, debug, cancellationToken);
+                await EnforceRateLimitAsync(requestData.MinRequestIntervalMs, debug, cancellationToken);
 
                 // 1. Construir o objeto da requisição de forma segura.
                 var requestBody = new ChatRequest
                 {
-                    model = config.LlmModel,
+                    model = requestData.LlmModel,
                     messages = requestData.GeneratedPrompt.Messages,
-                    temperature = config.Temperature,
-                    max_tokens = config.MaxTokens
+                    temperature = requestData.Temperature,
+                    max_tokens = requestData.MaxTokens
                 };
 
                 // 2. Serializar para JSON usando a ferramenta da Unity.
@@ -55,9 +54,9 @@ namespace LaundryNDishes.Core
                 }
 
                 // 3. Configurar e enviar a requisição usando um HttpRequestMessage para mais controle.
-                using (var requestMessage = new HttpRequestMessage(HttpMethod.Post, config.LlmServerUrl))
+                using (var requestMessage = new HttpRequestMessage(HttpMethod.Post, requestData.LlmServerUrl))
                 {
-                    requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.LlmApiKey);
+                    requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", requestData.LlmApiKey);
                     requestMessage.Content = content;
 
                     HttpResponseMessage response = await HttpClient.SendAsync(requestMessage, cancellationToken);
@@ -83,8 +82,8 @@ namespace LaundryNDishes.Core
                     else
                     {
                         Debug.LogError($"LLM request failed with status: {response.StatusCode}\nResponse: {responseData} " +
-                                       $"\nRequest: {jsonRequestBody} \n Server:{config.LlmServerUrl}" +
-                                       $"\nKey: {config.LlmApiKey}");
+                                       $"\nRequest: {jsonRequestBody} \n Server:{requestData.LlmServerUrl}" +
+                                       $"\nKey: {requestData.LlmApiKey}");
                         return new LLMResponse { Success = false, ErrorMessage = $"API Error: {response.ReasonPhrase}" };
                     }
                 }
@@ -96,7 +95,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogError("Error in OpenAIRestService: " + ex.Message + " Server:" + config.LlmServerUrl);
+                Debug.LogError("Error in OpenAIRestService: " + ex.Message + " Server:" + requestData.LlmServerUrl);
                 return new LLMResponse { Success = false, ErrorMessage = ex.Message };
             }
         }

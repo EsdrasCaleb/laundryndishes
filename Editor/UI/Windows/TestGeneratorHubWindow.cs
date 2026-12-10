@@ -151,8 +151,7 @@ namespace LaundryNDishes.UI
                     {
                         relatedScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(sourceGo.scene.path);
                     }
-
-                    if (PrefabUtility.IsPartOfAnyPrefab(sourceGo))
+                    else if (PrefabUtility.IsPartOfAnyPrefab(sourceGo))
                     {
                         string prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(sourceGo);
                         if (!string.IsNullOrEmpty(prefabPath))

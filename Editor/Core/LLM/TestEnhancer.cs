@@ -1,6 +1,8 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityEngine;
 
 namespace LaundryNDishes.Core
 {
@@ -42,46 +44,74 @@ namespace LaundryNDishes.Core
             for (int loop = 0; loop < maxLoops; loop++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Analisando suíte de testes...");
+                _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Avaliando suíte de testes...");
 
                 workingContext.Code = currentCode;
-                Prompt reviewPrompt = _promptBuilder.BuildRefinementPrompt(workingContext);
-                var reviewRequest = new LLMRequestData { GeneratedPrompt = reviewPrompt, Config = _config };
+                // Evaluation = revisão (retorna JSON com status + refinements)
+                Prompt evaluationPrompt = _promptBuilder.BuildEvaluationPrompt(workingContext);
+                var evaluationRequest = new LLMRequestData(evaluationPrompt, _config, _config.CorrectionTemperature);
 
-                var reviewResponse = await _llmService.GetResponseAsync(reviewRequest, _config.ShowAllLLmComm, cancellationToken);
+                var evaluationResponse = await _llmService.GetResponseAsync(evaluationRequest, _config.ShowAllLLmComm, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!reviewResponse.Success)
+                if (!evaluationResponse.Success || string.IsNullOrWhiteSpace(evaluationResponse.Content))
                 {
-                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Falha na revisão: {reviewResponse.ErrorMessage}. Mantendo versão atual.");
+                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Falha ou resposta vazia na avaliação: {evaluationResponse.ErrorMessage}. Mantendo versão atual.");
                     break;
                 }
 
-                string reviewText = reviewResponse.Content?.Trim() ?? string.Empty;
-                if (string.IsNullOrEmpty(reviewText) ||
-                    reviewText.IndexOf(NoImprovementToken, StringComparison.OrdinalIgnoreCase) >= 0)
+                TestReviewResponse review;
+                try
+                {
+                    string cleanJson = CodeParser.ExtractJson(evaluationResponse.Content);
+                    review = JsonUtility.FromJson<TestReviewResponse>(cleanJson);
+                }
+                catch (Exception ex)
+                {
+                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Erro ao parsear JSON da avaliação ({ex.Message}). Mantendo versão atual.");
+                    break;
+                }
+
+                if (review == null)
+                {
+                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] JSON de avaliação inválido. Mantendo versão atual.");
+                    break;
+                }
+
+                var validRefinements = review.refinements?
+                    .Where(r => !string.IsNullOrWhiteSpace(r))
+                    .Select(r => r.Trim())
+                    .ToList();
+
+                bool noImprovement =
+                    string.Equals(review.status?.Trim(), NoImprovementToken, StringComparison.OrdinalIgnoreCase) ||
+                    validRefinements == null ||
+                    validRefinements.Count == 0;
+
+                if (noImprovement)
                 {
                     _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Nenhuma melhoria necessária ({NoImprovementToken}).");
                     break;
                 }
 
-                _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Aplicando melhorias sugeridas...");
+                _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Aplicando {validRefinements.Count} melhoria(s) sugerida(s)...");
                 workingContext.Code = currentCode;
-                workingContext.Improvements = reviewText;
+                workingContext.Improvements = string.Join("\n", validRefinements.Select(r => $"- {r}"));
 
-                Prompt refactorPrompt = _promptBuilder.BuildEvaluationPrompt(workingContext);
-                var refactorRequest = new LLMRequestData { GeneratedPrompt = refactorPrompt, Config = _config };
+                // Refinement = aplica as melhorias e retorna código C#
+                Prompt refinementPrompt = _promptBuilder.BuildRefinementPrompt(workingContext);
+                var refinementRequest = new LLMRequestData(refinementPrompt, _config);
 
-                var refactorResponse = await _llmService.GetResponseAsync(refactorRequest, _config.ShowAllLLmComm, cancellationToken);
+                var refinementResponse = await _llmService.GetResponseAsync(refinementRequest, _config.ShowAllLLmComm, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!refactorResponse.Success)
+                if (!refinementResponse.Success)
                 {
-                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Falha ao refatorar: {refactorResponse.ErrorMessage}. Mantendo versão anterior.");
+                    _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Falha ao refatorar: {refinementResponse.ErrorMessage}. Mantendo versão anterior.");
                     break;
                 }
 
-                string candidateCode = CodeParser.ExtractTestCode(refactorResponse.Content);
+                string candidateCode = CodeParser.ExtractTestCode(refinementResponse.Content);
                 if (string.IsNullOrWhiteSpace(candidateCode))
                 {
                     _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Nenhum bloco de código extraído. Mantendo versão anterior.");

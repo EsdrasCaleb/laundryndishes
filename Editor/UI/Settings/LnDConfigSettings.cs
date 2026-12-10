@@ -390,11 +390,7 @@ namespace LaundryNDishes.UI
                 var prompt = new Prompt();
                 prompt.Messages.Add(new ChatMessage { role = "user", content = "This is a test. Do you hear me?" });
 
-                var requestData = new LLMRequestData
-                {
-                    GeneratedPrompt = prompt,
-                    Config = config
-                };
+                var requestData = new LLMRequestData(prompt, config);
 
                 LLMResponse response = await llmService.GetResponseAsync(requestData);
                 _connectionTestResult = response.Success ? $"OK - Success! Response: '{response.Content}'" : $"Failed. Error: {response.ErrorMessage}";

@@ -20,8 +20,9 @@ The class also contains the following related methods and context that may be re
 
 {{ if associated_scene || associated_prefab }}
 Context Environment:
-{{ if associated_scene }}- Associated Scene: {{ associated_scene }}{{ end }}
-{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }}{{ end }}
+{{ if associated_scene }}- Associated Scene: {{ associated_scene }} {{ end }}
+{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} {{ end }}
+{{ if associated_object }}- Associated Object:  {{ associated_object }} {{ end }}
 {{ end }}
 
 {{ if is_unity_lifecycle }}

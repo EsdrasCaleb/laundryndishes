@@ -1,7 +1,9 @@
-﻿namespace LnDTests.Ball_FixedUpdate_TC01_Test
+﻿namespace LnDTests.Ball_Awake_TC01_Test
 {
+using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 public class BallTests
 {
@@ -26,16 +28,30 @@ public class BallTests
                     }
                     yield return null; 
                 }
-    [Test]
-    public void BallSetup_AssignsRigidbody2D()
+    [UnityTest]
+    public IEnumerator Awake_WithRigidbody2DComponent_AssignsRbReference()
     {
-        var go = new GameObject("Ball");
-        go.AddComponent<Rigidbody2D>();
-        Ball ball = go.AddComponent<Ball>();
-        ball.rb = go.GetComponent<Rigidbody2D>();
+        // Arrange
+        GameObject ballGameObject = new GameObject("Ball");
+        Ball ball = ballGameObject.AddComponent<Ball>();
+        Rigidbody2D attachedRigidbody = ballGameObject.AddComponent<Rigidbody2D>();
 
-        Assert.IsNotNull(ball);
-        Assert.IsNotNull(ball.rb);
+        // Explicitly unassign rb to verify precondition
+        ball.rb = null;
+
+        // Assert precondition: rb is null before Awake is called
+        Assert.IsNull(ball.rb, "Ball.rb should be null before Awake is called.");
+
+        // Act
+        // Awake is invoked automatically by Unity; do not call lifecycle methods directly
+        yield return null;
+
+        // Assert
+        Assert.IsNotNull(ball.rb, "Ball.rb should not be null after Awake.");
+        Assert.AreEqual(attachedRigidbody, ball.rb, "Ball.rb should reference the Rigidbody2D attached to the same GameObject.");
+
+        // Cleanup
+        GameObject.Destroy(ballGameObject);
     }
 }
 }

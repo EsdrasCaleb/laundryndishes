@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
-using LaundryNDishes.Core;
 using Scriban;
 using Scriban.Runtime;
 using UnityEditor;
@@ -31,45 +30,37 @@ namespace LaundryNDishes.Core
         // --- Métodos de Alto Nível ---
 
         public Prompt BuildIntentionPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_Intention_User.scriban", contextData);
-        }
+            => BuildPromptFromTemplateNames("_Intention_User.scriban", contextData, step: "Intention");
+
+        public Prompt BuildTestCasesPrompt(PromptContextData contextData)
+            => BuildPromptFromTemplateNames("_TestScenario_User.scriban", contextData, step: "TestScenarios");
 
         public Prompt BuildGeneratorPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_Generator_User.scriban", contextData);
-        }
+            => BuildPromptFromTemplateNames("_Generator_User.scriban", contextData, step: "Generation");
+
+        public Prompt BuildEvaluationPrompt(PromptContextData contextData)
+            => BuildPromptFromTemplateNames("_Evaluation_User.scriban", contextData, step: "Evaluation");
+
+        public Prompt BuildRefinementPrompt(PromptContextData contextData)
+            => BuildPromptFromTemplateNames("_Refinement_User.scriban", contextData, step: "Refinement");
 
         public Prompt BuildCorrectionPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_Correction_User.scriban", contextData);
-        }
-        
-        public Prompt BuildTestCasesPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_TestScenario_User.scriban", contextData);
-        }
-        
-        public Prompt BuildRefinementPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_Refinement_User.scriban", contextData);
-        }
-        
-        public Prompt BuildEvaluationPrompt(PromptContextData contextData)
-        {
-            return BuildPromptFromTemplateNames("_Evaluation_User.scriban", contextData);
-        }
+            => BuildPromptFromTemplateNames("_Correction_User.scriban", contextData, step: "Correction");
 
         // --- Métodos Genéricos de Construção ---
 
-        public Prompt BuildPromptFromTemplateNames(string userTemplateName, PromptContextData contextData, string systemTemplateName = "_System.scriban")
+        public Prompt BuildPromptFromTemplateNames(
+            string userTemplateName,
+            PromptContextData contextData,
+            string step = null,
+            string systemTemplateName = "_System.scriban")
         {
-            string userPromptString = RenderTemplate(userTemplateName, contextData);
+            string userPromptString = RenderTemplate(userTemplateName, contextData, step);
             string systemPromptString = null;
 
             if (!string.IsNullOrEmpty(systemTemplateName))
             {
-                systemPromptString = RenderTemplate(systemTemplateName, contextData);
+                systemPromptString = RenderTemplate(systemTemplateName, contextData, step);
             }
 
             return BuildPrompt(userPromptString, systemPromptString);
@@ -102,7 +93,7 @@ namespace LaundryNDishes.Core
 
         // --- Engine de Renderização Scriban ---
 
-        private string RenderTemplate(string templateFileName, PromptContextData contextData)
+        private string RenderTemplate(string templateFileName, PromptContextData contextData, string step)
         {
             string templatePath = "";
             bool useCustomPath = !string.IsNullOrEmpty(_customTemplatesPath) && Directory.Exists(_customTemplatesPath);
@@ -134,8 +125,12 @@ namespace LaundryNDishes.Core
                 _templateCache[templatePath] = template;
             }
 
-            // Mapeia todas as propriedades C# diretamente para o Scriban (Acessível via snake_case ou nome exato)
             var scriptObject = ScriptObject.From(contextData);
+            if (!string.IsNullOrEmpty(step))
+            {
+                scriptObject["step"] = step;
+            }
+
             var context = new TemplateContext { MemberRenamer = member => member.Name };
             context.PushGlobal(scriptObject);
 

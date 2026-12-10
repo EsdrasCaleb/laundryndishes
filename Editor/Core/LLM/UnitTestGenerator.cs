@@ -174,7 +174,7 @@ namespace LaundryNDishes.Core
 
             PromptContextData prepared = PrepareContext(targetScript, context);
             Prompt intentionPrompt = _promptBuilder.BuildIntentionPrompt(prepared);
-            var request = new LLMRequestData { GeneratedPrompt = intentionPrompt, Config = _config };
+            var request = new LLMRequestData(intentionPrompt, _config, _config.CorrectionTemperature);
 
             cancellationToken.ThrowIfCancellationRequested();
             var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
@@ -206,7 +206,7 @@ namespace LaundryNDishes.Core
             if (intention != null) prepared.Intention = intention;
 
             Prompt testCasesPrompt = _promptBuilder.BuildTestCasesPrompt(prepared);
-            var request = new LLMRequestData { GeneratedPrompt = testCasesPrompt, Config = _config };
+            var request = new LLMRequestData(testCasesPrompt, _config);
 
             cancellationToken.ThrowIfCancellationRequested();
             var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
@@ -238,7 +238,7 @@ namespace LaundryNDishes.Core
             Log("2. Gerando código inicial de teste...");
 
             Prompt testPrompt = _promptBuilder.BuildGeneratorPrompt(context);
-            var request = new LLMRequestData { GeneratedPrompt = testPrompt, Config = _config };
+            var request = new LLMRequestData(testPrompt, _config);
 
             cancellationToken.ThrowIfCancellationRequested();
             var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
@@ -300,6 +300,9 @@ namespace LaundryNDishes.Core
                     lastErrors = validationErrors;
                     needsValidation = false;
                 }
+                
+                if (attempt == _config.MaxCorrections) // more tham max not corrected break
+                    break;
 
                 CurrentStep = GeneratingStep.CorrectingCode;
                 correctionsMade++;
@@ -309,7 +312,7 @@ namespace LaundryNDishes.Core
                 workingContext.Errors = lastErrors;
 
                 Prompt correctionPrompt = _promptBuilder.BuildCorrectionPrompt(workingContext);
-                var request = new LLMRequestData { GeneratedPrompt = correctionPrompt, Config = _config };
+                var request = new LLMRequestData(correctionPrompt, _config, _config.CorrectionTemperature);
 
                 var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();

@@ -17,7 +17,6 @@ namespace LaundryNDishes.Core
         
         public async Task<LLMResponse> GetResponseAsync(LLMRequestData requestData, bool debug = false, CancellationToken cancellationToken = default)
         {
-            var config = LnDConfig.instance;
 
             // 1. ATIVA LOGS NATIVOS DO C++ PARA VOCÊ VER A IA TRABALHANDO NOS BASTIDORES
             if (!_nativeLogConfigured && debug)
@@ -46,9 +45,9 @@ namespace LaundryNDishes.Core
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    var parameters = new ModelParams(config.GgufModelFile)
+                    var parameters = new ModelParams(requestData.GgufModelFile)
                     {
-                        ContextSize = (uint)config.MaxTokens,
+                        ContextSize = (uint)requestData.MaxTokens,
                         GpuLayerCount = 0 // CPU Pura
                     };
 
@@ -86,8 +85,8 @@ namespace LaundryNDishes.Core
                     // Cria a sessão já com o SYSTEM gravado na memória do modelo
                     var session = new ChatSession(executor, chatHistory);
                     
-                    var samplingParams = new DefaultSamplingPipeline { Temperature = config.Temperature };
-                    var inferenceParams = new InferenceParams() { MaxTokens = config.MaxTokens, SamplingPipeline = samplingParams };
+                    var samplingParams = new DefaultSamplingPipeline { Temperature = requestData.Temperature };
+                    var inferenceParams = new InferenceParams() { MaxTokens = requestData.MaxTokens, SamplingPipeline = samplingParams };
 
                     if (debug) Debug.Log("<color=yellow>[LnD] Lendo prompt de Sistema e Usuário na CPU...</color>");
 

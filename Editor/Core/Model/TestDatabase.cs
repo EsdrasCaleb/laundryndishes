@@ -142,36 +142,17 @@ namespace LaundryNDishes.Core
             var methodGroup = GetOrCreateMethodGroup(targetScript, sutMethod, intention);
             if (methodGroup == null) return null;
 
-            var testEntry = methodGroup.GeneratedTests.FirstOrDefault(t =>
-                t.SutMethod == sutMethod &&
-                t.MatchesContext(testCase, relatedPrefab, relatedScene, relatedObject, matchAnyTestCaseWhenNull: false));
-
-            if (testEntry == null)
-            {
-                testEntry = new GeneratedTestData(
-                    targetScript,
-                    sutMethod,
-                    generatedTestScript,
-                    isEditMode,
-                    testCase,
-                    relatedPrefab,
-                    relatedScene,
-                    relatedObject
-                );
-                methodGroup.GeneratedTests.Add(testEntry);
-            }
-            else
-            {
-                testEntry.IsEditMode = isEditMode;
-                if (testCase != null && testCase.HasContent)
-                {
-                    testEntry.testCase = testCase.Clone();
-                }
-                if (generatedTestScript != null)
-                {
-                    testEntry.GeneratedTestScript = generatedTestScript;
-                }
-            }
+            var testEntry = new GeneratedTestData(
+                targetScript,
+                sutMethod,
+                generatedTestScript,
+                isEditMode,
+                testCase,
+                relatedPrefab,
+                relatedScene,
+                relatedObject
+            );
+            methodGroup.GeneratedTests.Add(testEntry);
 
             return testEntry;
         }
