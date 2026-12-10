@@ -1,71 +1,23 @@
-Analyze the following C# class and target method to design a set of distinct, well-defined **unit test cases**.
-
-SOURCE CODE:
+SUT SOURCE CODE:
 ```csharp
 {{ sut_class }}
 ```
-
 {{ if enhanced_context && enhanced_context.size > 0 }}
-ADDITIONAL CONTEXT:
-
+RELATED PROJECT CONTEXT:
 ```csharp
-{{ for method in enhanced_context }}
-{{ method }}
+{{ for ctx in enhanced_context }}
+{{ ctx }}
+
 {{ end }}
 ```
 {{ end }}
-
-{{ if associated_scene || associated_prefab }}
-Context Environment:
-{{ if associated_scene }}- Associated Scene: {{ associated_scene }} {{ end }}
-{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} {{ end }}
-{{ if associated_object }}- Associated Object:  {{ associated_object }} {{ end }}
+{{ if associated_scene || associated_prefab || associated_object }}
+REQUIRED CONTEXT ENVIRONMENT:
+{{ if associated_scene }}- Associated Scene: `{{ associated_scene }}`{{ end }}
+{{ if associated_prefab }}- Associated Prefab: `{{ associated_prefab }}`{{ end }}
+{{ if associated_object }}- Associated Object: `{{ associated_object }}`{{ end }}
 {{ end }}
-
-TARGET METHOD: {{ target_method }}
+TARGET METHOD: `{{ target_method }}`
 METHOD INTENTION: {{ intention }}
 
-TASK:
-
-Identify 3 to 5 distinct unit test cases, covering relevant Happy Paths, Edge Cases, Boundary Conditions, and Failure Modes, as applicable.
-
-Each test case must describe a specific, independently verifiable behavior of the target method. Provide enough detail to guide a subsequent LLM-based test code generation step without requiring it to infer the intended test behavior.
-
-For each test case, specify:
-- Preconditions: Required initial object state, dependency state, and relevant setup conditions.
-- Actions: Specific input values, method invocations, or triggering events.
-- Expected Outcome: The observable result, including return values, state changes, or interactions with dependencies, as applicable.
-
-UNIT TESTING CONSTRAINTS:
-- Focus exclusively on the target method's behavior and its directly relevant logic.
-- Treat external dependencies as controllable collaborators that can be mocked or stubbed when appropriate.
-- Do not introduce full gameplay scenarios, unrelated methods, or end-to-end interactions.
-- For Unity MonoBehaviour methods, consider lifecycle requirements, component dependencies, and runtime context only when they are necessary to exercise the target method. The presence of a MonoBehaviour does not automatically imply integration testing.
-- Use associated scenes and prefabs only as contextual information to understand object relationships and dependencies. Do not assume that they must be loaded or instantiated during the test.
-- Derive expected outcomes strictly from the source code, method intention, and available context. Do not invent undocumented behavior, requirements, or dependencies.
-- Avoid redundant test cases.
-- If the available information is insufficient to determine a reliable expected outcome, explicitly state the limitation instead of guessing.
-- Do not force coverage of every category when it is not applicable to the target method.
-
-OUTPUT FORMAT:
-Return only a valid JSON object matching the schema below:
-
-```json
-{"testCases":[
-  {
-    "id": "TC01",
-    "title": "Descriptive test case name (e.g., CalculateDamage_NegativeArmor_ClampsToZero)",
-    "category": "HappyPath | EdgeCase | Boundary | FailureMode",
-    "preconditions": [
-      "Specific initial state or setup condition"
-    ],
-    "actions": [
-      "Specific input values and method invocations"
-    ],
-    "expected_outcome": [
-      "Specific observable result or assertion"
-    ]
-  }
-]
-}
-```
+Design the unit test cases for `{{ target_method }}`.

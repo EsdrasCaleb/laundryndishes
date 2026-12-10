@@ -1,12 +1,9 @@
-Review the following Test Suite generated for the method `{{ target_method }}`.
-
 SUT SOURCE CODE:
 ```csharp
 {{ sut_class }}
-
 ```
-{{ if enhanced_context }}
-ADDITIONAL CONTEXT FROM RELATED PROJECT CLASSES:
+{{ if enhanced_context && enhanced_context.size > 0 }}
+RELATED PROJECT CONTEXT:
 ```csharp
 {{ for ctx in enhanced_context }}
 {{ ctx }}
@@ -14,50 +11,35 @@ ADDITIONAL CONTEXT FROM RELATED PROJECT CLASSES:
 {{ end }}
 ```
 {{ end }}
+TARGET METHOD: `{{ target_method }}`
+
 TARGET INTENTION:
 {{ intention }}
-
 {{ if current_test_case }}
 SPECIFIC TEST CASE:
 {{ current_test_case }}
 {{ end }}
-
 {{ if associated_scene || associated_prefab || associated_object }}
-REQUIRED CONTEXT ENVIRONMENT (MANDATORY SETUP — MUST BE PRESERVED):
-{{ if associated_scene }}- Associated Scene: {{ associated_scene }} (The test MUST load this scene using SceneManager.LoadScene){{ end }}
-{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} (The test MUST use this prefab){{ end }}
-{{ if associated_object }}- Associated Object: {{ associated_object }} (The test MUST locate and use this GameObject from the loaded scene or prefab.){{ end }}
+REQUIRED CONTEXT ENVIRONMENT:
+{{ if associated_scene }}- Associated Scene: `{{ associated_scene }}`{{ end }}
+{{ if associated_prefab }}- Associated Prefab: `{{ associated_prefab }}`{{ end }}
+{{ if associated_object }}- Associated Object: `{{ associated_object }}`{{ end }}
+{{ if scene_snapshot }}
+SCENE SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ scene_snapshot }}
+```
 {{ end }}
-
+{{ if prefab_snapshot }}
+PREFAB SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ prefab_snapshot }}
+```
+{{ end }}
+{{ end }}
 CURRENT TEST SUITE CODE:
-
 ```csharp
 {{ code }}
-
 ```
 
-TASK:
-Analyze the test suite against the SUT source code, target intention, required context environment, and test case (if provided).
-Check for real defects: missing assertions, uncovered edge cases, compilation/visibility issues (e.g., calling private methods), improper Unity lifecycle handling, or logic errors.
-Do NOT rewrite the C# code.
-
-OUTPUT FORMAT:
-Return ONLY a valid JSON object inside a single json code block matching this exact schema:
-
-```json
-{
-  "status": "NO_IMPROVEMENT_NEEDED | NEEDS_IMPROVEMENT",
-  "refinements": [
-    "Concrete, actionable instruction describing one specific fix or missing test"
-  ]
-}
-
-```
-
-RULES:
-
-* If the test suite is complete and accurate, set `"status"` to `"NO_IMPROVEMENT_NEEDED"` and `"refinements"` to `[]`.
-* If changes are required, set `"status"` to `"NEEDS_IMPROVEMENT"` and list each actionable instruction as a separate string in `"refinements"`.
-* Do NOT flag SceneManager.LoadScene, GameObject.Find, or prefab instantiation as fragile/slow when they match the REQUIRED CONTEXT ENVIRONMENT.
-* Do NOT suggest calling private methods or Unity lifecycle methods (Awake, Start, Update, FixedUpdate, OnTriggerEnter, etc.) directly; instead, suggest triggering them through Unity engine actions (scene loading, GameObject instantiation/activation, frame updates, or physics simulation).
-* Never include C# code blocks or text outside the `json` block.
+Review this test suite and return the evaluation JSON.

@@ -1,92 +1,46 @@
 {{ if sut_class }}
-Based on the following C# source code for the class:
+SUT SOURCE CODE:
 ```csharp
 {{ sut_class }}
-
 ```
-
 {{ end }}
 {{ if enhanced_context && enhanced_context.size > 0 }}
-Additional context:
-
+RELATED PROJECT CONTEXT:
 ```csharp
-{{ for method in enhanced_context }}
-{{ method }}
-{{ end }}
+{{ for ctx in enhanced_context }}
+{{ ctx }}
 
+{{ end }}
 ```
-
 {{ end }}
-
-Generate a Unity Test Framework {{ if is_pure_c_sharp }}Editor Mode{{ else }}Play Mode{{ end }} TEST SUITE for the method {{ target_method }}.
+TARGET METHOD: `{{ target_method }}`
 
 TEST OBJECTIVE:
 {{ intention }}
-
 {{ if current_test_case }}
 SPECIFIC TEST SCENARIO TO IMPLEMENT:
 {{ current_test_case }}
 {{ end }}
-
-REQUIREMENTS:
-- Strictly follow the Arrange, Act, Assert (AAA) pattern for each test method.
-- Design a complete Test Suite covering happy paths, edge cases, and boundary conditions.
-{{ if is_pure_c_sharp }}
-- Arrange the necessary objects and state.
-- Invoke the target method {{ target_method }} directly.
-{{ else }}
-- Arrange the necessary GameObjects and runtime state.
-{{ if associated_prefab }}
-- Load and instantiate the prefab `{{ associated_prefab }}` using `UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>()` and `Object.Instantiate()`.
-- Retrieve the component under test directly from the instantiated prefab.
-{{ if associated_object }}
-- Find the specific GameObject named `{{ associated_object }}` using `GameObject.Find("{{ associated_object }}")` and retrieve the component under test from it.
+{{ if associated_scene || associated_prefab || associated_object }}
+REQUIRED CONTEXT ENVIRONMENT:
+{{ if associated_prefab }}- Associated Prefab: `{{ associated_prefab }}`{{ end }}
+{{ if associated_scene }}- Associated Scene: `{{ associated_scene }}`{{ end }}
+{{ if associated_object }}- Associated Object: `{{ associated_object }}`{{ end }}
+{{ if scene_snapshot }}
+SCENE SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ scene_snapshot }}
+```
 {{ end }}
-{{ else if associated_scene }}
-- Load the scene `{{ associated_scene }}` using `UnityEngine.SceneManagement.SceneManager.LoadScene()`.
-- Find the specific GameObject named `{{ associated_object }}` using `GameObject.Find("{{ associated_object }}")` and retrieve the component under test from it.
-{{ else }}
-- Create a new GameObject and attach the component under test using AddComponent().
+{{ if prefab_snapshot }}
+PREFAB SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ prefab_snapshot }}
+```
 {{ end }}
-{{ if is_unity_lifecycle }}
-- Allow Unity to trigger lifecycle/event behavior automatically (e.g., Awake, Start, Update, Collisions). If physics-dependent, add required Colliders/Rigidbodies.
-{{ else }}
-- Instantiate regular classes normally when possible. Let Unity process runtime behavior.
 {{ end }}
-- Wait for Unity processing using `yield return null` when required.
-{{ end }}
-- Assert observable results related to the objective.
-
 {{ if scriptables_params && scriptables_params.size > 0 }}
-PARAMETERIZED TESTS FOR SCRIPTABLE OBJECTS:
-- The target method relies on the following ScriptableObject types: {{ scriptables_params | array.join ", " }}
-- Use Unity Test Framework's parameterized testing capabilities (e.g., `[ValueSource]` or `[TestCaseSource]`).
-- Create a static data source (method or property) that loads the actual ScriptableObject assets from the project using `UnityEditor.AssetDatabase.FindAssets("t:TypeName")` and `UnityEditor.AssetDatabase.LoadAssetAtPath<T>()` (or `Resources.LoadAll<T>()` if applicable).
-- Pass these loaded ScriptableObjects directly into the test method as parameters instead of creating synthetic instances.
+SCRIPTABLE OBJECT DEPENDENCIES:
+{{ scriptables_params | array.join ", " }}
 {{ end }}
-
-{{ if use_input_manager }}
-INPUT HANDLING:
-
-* Ensure necessary input dependencies or synthetic input states are prepared without calling uninitialized input singletons.
-{{ end }}
-
-RULES:
-
-* Use the Unity Test Framework.
-{{ if is_pure_c_sharp }}
-* Use the [Test] attribute (do NOT use [UnityTest] or IEnumerator).
-{{ else }}
-* Use the [UnityTest] attribute and return IEnumerator.
-* Do not call Unity lifecycle or event methods directly; let Unity trigger them.
-{{ end }}
-* Include required using statements.
-* The test class must be public and named after the SUT.
-* Do not create new classes, implement mock versions of classes, or reimplement missing dependencies.
-* If a dependency cannot be instantiated, adjust the test setup instead of implementing new code.
-
-OUTPUT FORMAT:
-
-* Only valid C# code.
-* Exactly one `csharp` code block.
-* No explanations or extra text.
+Generate the Unity Test Framework test suite for `{{ target_method }}`.

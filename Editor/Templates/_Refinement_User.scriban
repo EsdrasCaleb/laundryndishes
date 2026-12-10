@@ -1,45 +1,47 @@
 {{ if sut_class }}
-SOURCE CODE CONTEXT:
+SUT SOURCE CODE:
 ```csharp
 {{ sut_class }}
-
 ```
 {{ end }}
-
 {{ if enhanced_context && enhanced_context.size > 0 }}
-ADDITIONAL CONTEXT:
-
+RELATED PROJECT CONTEXT:
 ```csharp
-{{ for method in enhanced_context }}
-{{ method }}
-{{ end }}
+{{ for ctx in enhanced_context }}
+{{ ctx }}
 
+{{ end }}
 ```
 {{ end }}
-
-{{ if associated_scene || associated_prefab }}
-Context Environment:
-{{ if associated_scene }}- Associated Scene: {{ associated_scene }} {{ end }}
-{{ if associated_prefab }}- Associated Prefab: {{ associated_prefab }} {{ end }}
-{{ if associated_object }}- Associated Object:  {{ associated_object }} {{ end }}
+{{ if target_method || intention }}
+TEST INTENT:
+{{ if target_method }}- Target Method: `{{ target_method }}`{{ end }}
+{{ if intention }}- Objective: {{ intention }}{{ end }}
 {{ end }}
-
-Refactor the following C# Test Suite based on the requested improvements.
-
+{{ if associated_scene || associated_prefab || associated_object }}
+REQUIRED CONTEXT ENVIRONMENT:
+{{ if associated_scene }}- Associated Scene: `{{ associated_scene }}`{{ end }}
+{{ if associated_prefab }}- Associated Prefab: `{{ associated_prefab }}`{{ end }}
+{{ if associated_object }}- Associated Object: `{{ associated_object }}`{{ end }}
+{{ if scene_snapshot }}
+SCENE SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ scene_snapshot }}
+```
+{{ end }}
+{{ if prefab_snapshot }}
+PREFAB SNAPSHOT (ACTUAL INITIAL STATE IN UNITY — DO NOT ASSUME OTHERWISE):
+```text
+{{ prefab_snapshot }}
+```
+{{ end }}
+{{ end }}
 EXISTING TEST SUITE:
 ```csharp
 {{ code }}
-
 ```
 
 REQUESTED IMPROVEMENTS:
 {{ improvements }}
 
-TASK:
-Apply all requested improvements and output the complete, updated Test Suite. Use the provided Source Code Context to ensure all method calls, property accesses, and types are perfectly accurate.
-
-OUTPUT FORMAT:
-
-* Only valid C# code.
-* Exactly one `csharp` code block.
-* No explanations or extra text.
+Apply the valid improvements and return the complete updated test suite.

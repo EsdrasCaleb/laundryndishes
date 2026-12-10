@@ -57,6 +57,7 @@ namespace LaundryNDishes.Core
         private readonly PromptBuilder _promptBuilder;
         private readonly SutContextAnalyzer _contextAnalyzer;
         private readonly TestCodePostProcessor _postProcessor;
+        private readonly SceneContextExtractor _sceneContextExtractor;
 
         public UnitTestGenerator(ILLMService llmService, LnDConfig config)
         {
@@ -65,6 +66,7 @@ namespace LaundryNDishes.Core
             _promptBuilder = new PromptBuilder();
             _contextAnalyzer = new SutContextAnalyzer();
             _postProcessor = new TestCodePostProcessor(_config, Log);
+            _sceneContextExtractor = new SceneContextExtractor();
             Enhancer = new TestEnhancer(_llmService, _config, _promptBuilder, Log);
         }
 
@@ -158,6 +160,28 @@ namespace LaundryNDishes.Core
 
             prepared.SutClass = reducedSutClass;
             prepared.EnhancedContext = enhancedContext;
+            if (!prepared.IsPureCSharp)
+            {
+                if (string.IsNullOrEmpty(prepared.SceneSnapshot) && !string.IsNullOrEmpty(prepared.AssociatedScene))
+                {
+                    prepared.SceneSnapshot = _sceneContextExtractor.ExtractSceneSnapshot(
+                        prepared.AssociatedScene,
+                        prepared.AssociatedObject,
+                        targetScript != null ? targetScript.name : null
+                    );
+                }
+
+                if (string.IsNullOrEmpty(prepared.PrefabSnapshot) &&
+                    (prepared.RelatedPrefab != null || !string.IsNullOrEmpty(prepared.AssociatedPrefab)))
+                {
+                    prepared.PrefabSnapshot = _sceneContextExtractor.ExtractPrefabSnapshot(
+                        prepared.RelatedPrefab,
+                        prepared.AssociatedPrefab,
+                        prepared.AssociatedObject,
+                        targetScript != null ? targetScript.name : null
+                    );
+                }
+            }
             return prepared;
         }
 
@@ -300,7 +324,7 @@ namespace LaundryNDishes.Core
                     lastErrors = validationErrors;
                     needsValidation = false;
                 }
-                
+
                 if (attempt == _config.MaxCorrections) // more tham max not corrected break
                     break;
 

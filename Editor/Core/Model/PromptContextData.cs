@@ -54,6 +54,8 @@ namespace LaundryNDishes.Core
 
         // --- Contexto Expandido ---
         public string[] EnhancedContext { get; set; }
+        public string SceneSnapshot { get; set; }
+        public string PrefabSnapshot { get; set; }
 
         // --- Dados Dinâmicos da Pipeline de LLM ---
         public string Intention { get; set; }
@@ -93,7 +95,8 @@ namespace LaundryNDishes.Core
                 ScriptablesParams = ScriptablesParams != null ? (string[])ScriptablesParams.Clone() : null,
                 Intention = Intention,
                 EnhancedContext = EnhancedContext != null ? (string[])EnhancedContext.Clone() : null,
-                Code = Code,
+                SceneSnapshot = SceneSnapshot,
+                PrefabSnapshot = PrefabSnapshot,                Code = Code,
                 Errors = Errors,
                 Extra = Extra,
                 CurrentTestCase = CurrentTestCase != null ? CurrentTestCase.Clone() : null,

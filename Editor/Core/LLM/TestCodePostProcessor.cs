@@ -115,43 +115,133 @@ namespace LaundryNDishes.Core
 
             if (testClasses.Count == 0) return sourceCode;
 
-            string methodsToInjectText = @"
-                [UnityEngine.TestTools.UnitySetUp]
-                public System.Collections.IEnumerator LnDDefaultReloadScene()
-                {
-                    var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-                    yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(scene.name, UnityEngine.SceneManagement.LoadSceneMode.Single);
-                }
-
-                [UnityEngine.TestTools.UnityTearDown]
-                public System.Collections.IEnumerator LnDDefaultClearScene()
-                {
-                    var roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
-                    foreach (var go in roots)
-                    {
-                        if (go != null)
-                        {
-                            UnityEngine.Object.DestroyImmediate(go);
-                        }
-                    }
-                    yield return null; 
-                }
+            const string setUpBodyCode = @"
+                    var __lndScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+                    yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(__lndScene.name, UnityEngine.SceneManagement.LoadSceneMode.Single);
             ";
 
-            var elementsToInject = CSharpSyntaxTree.ParseText(methodsToInjectText)
-                .GetCompilationUnitRoot()
-                .Members;
+            const string tearDownBodyCode = @"
+                    var __lndRoots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
+                    foreach (var __lndGo in __lndRoots)
+                    {
+                        if (__lndGo != null)
+                        {
+                            UnityEngine.Object.DestroyImmediate(__lndGo);
+                        }
+                    }
+                    yield return null;
+            ";
+
+            var setUpStatements = ((BlockSyntax)SyntaxFactory.ParseStatement($"{{{setUpBodyCode}}}")).Statements;
+            var tearDownStatements = ((BlockSyntax)SyntaxFactory.ParseStatement($"{{{tearDownBodyCode}}}")).Statements;
+
+            MemberDeclarationSyntax defaultSetUpMethod = SyntaxFactory.ParseMemberDeclaration($@"
+                [UnityEngine.TestTools.UnitySetUp]
+                public System.Collections.IEnumerator LnDDefaultReloadScene()
+                {{{setUpBodyCode}        }}
+            ");
+
+            MemberDeclarationSyntax defaultTearDownMethod = SyntaxFactory.ParseMemberDeclaration($@"
+                [UnityEngine.TestTools.UnityTearDown]
+                public System.Collections.IEnumerator LnDDefaultClearScene()
+                {{{tearDownBodyCode}        }}
+            ");
+
+            Func<MethodDeclarationSyntax, string, bool> hasAttribute = (method, shortName) =>
+                method.AttributeLists
+                    .SelectMany(list => list.Attributes)
+                    .Any(attr =>
+                    {
+                        string name = attr.Name.ToString();
+                        int lastSep = Math.Max(name.LastIndexOf('.'), name.LastIndexOf(':'));
+                        if (lastSep >= 0) name = name.Substring(lastSep + 1);
+                        return name == shortName || name == shortName + "Attribute";
+                    });
 
             root = root.TrackNodes(testClasses);
 
             foreach (var originalClass in testClasses)
             {
                 var currentClass = root.GetCurrentNode(originalClass);
-                if (currentClass != null)
+                if (currentClass == null) continue;
+
+                var updatedClass = currentClass;
+
+                // 1. UnitySetUp: injeta no início do existente ou adiciona o método completo
+                var existingSetUp = updatedClass.Members
+                    .OfType<MethodDeclarationSyntax>()
+                    .FirstOrDefault(m => hasAttribute(m, "UnitySetUp"));
+
+                if (existingSetUp != null)
                 {
-                    var updatedClass = currentClass.WithMembers(currentClass.Members.InsertRange(0, elementsToInject));
-                    root = root.ReplaceNode(currentClass, updatedClass);
+                    if (existingSetUp.Body != null)
+                    {
+                        var updatedBody = existingSetUp.Body.WithStatements(
+                            existingSetUp.Body.Statements.InsertRange(0, setUpStatements));
+                        updatedClass = updatedClass.ReplaceNode(existingSetUp, existingSetUp.WithBody(updatedBody));
+                    }
+                    else if (existingSetUp.ExpressionBody != null)
+                    {
+                        var originalRun = ((BlockSyntax)SyntaxFactory.ParseStatement($@"
+                        {{
+                            var __lndOriginalSetUp = {existingSetUp.ExpressionBody.Expression};
+                            while (__lndOriginalSetUp != null && __lndOriginalSetUp.MoveNext())
+                            {{
+                                yield return __lndOriginalSetUp.Current;
+                            }}
+                        }}")).Statements;
+
+                        var updatedMethod = existingSetUp
+                            .WithExpressionBody(null)
+                            .WithSemicolonToken(default)
+                            .WithBody(SyntaxFactory.Block(setUpStatements.AddRange(originalRun)));
+
+                        updatedClass = updatedClass.ReplaceNode(existingSetUp, updatedMethod);
+                    }
                 }
+                else
+                {
+                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Insert(0, defaultSetUpMethod));
+                }
+
+                // 2. UnityTearDown: injeta no final do existente ou adiciona o método completo
+                var existingTearDown = updatedClass.Members
+                    .OfType<MethodDeclarationSyntax>()
+                    .FirstOrDefault(m => hasAttribute(m, "UnityTearDown"));
+
+                if (existingTearDown != null)
+                {
+                    if (existingTearDown.Body != null)
+                    {
+                        var updatedBody = existingTearDown.Body.WithStatements(
+                            existingTearDown.Body.Statements.AddRange(tearDownStatements));
+                        updatedClass = updatedClass.ReplaceNode(existingTearDown, existingTearDown.WithBody(updatedBody));
+                    }
+                    else if (existingTearDown.ExpressionBody != null)
+                    {
+                        var originalRun = ((BlockSyntax)SyntaxFactory.ParseStatement($@"
+                        {{
+                            var __lndOriginalTearDown = {existingTearDown.ExpressionBody.Expression};
+                            while (__lndOriginalTearDown != null && __lndOriginalTearDown.MoveNext())
+                            {{
+                                yield return __lndOriginalTearDown.Current;
+                            }}
+                        }}")).Statements;
+
+                        var updatedMethod = existingTearDown
+                            .WithExpressionBody(null)
+                            .WithSemicolonToken(default)
+                            .WithBody(SyntaxFactory.Block(originalRun.AddRange(tearDownStatements)));
+
+                        updatedClass = updatedClass.ReplaceNode(existingTearDown, updatedMethod);
+                    }
+                }
+                else
+                {
+                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(defaultTearDownMethod));
+                }
+
+                root = root.ReplaceNode(currentClass, updatedClass);
             }
 
             return root.ToFullString();
