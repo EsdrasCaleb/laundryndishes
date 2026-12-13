@@ -256,7 +256,30 @@ namespace LaundryNDishes.UI
                     GUI.enabled = true;
                     EditorGUILayout.HelpBox(_connectionTestResult, MessageType.None);
                 }
+                // --- TOKEN USAGE ---
+                EditorGUILayout.Space(10);
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.LabelField("Token Usage", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Reset", GUILayout.Width(60)))
+                {
+                    if (EditorUtility.DisplayDialog(
+                            "Reset Token Usage",
+                            "Are you sure you want to reset the accumulated token counters?",
+                            "Reset",
+                            "Cancel"))
+                    {
+                        config.ResetTokenCounters();
+                        GUI.FocusControl(null);
+                    }
+                }
+                EditorGUILayout.EndHorizontal();
 
+                GUI.enabled = false;
+                EditorGUILayout.LongField("Prompt Tokens (Sent)", config.TotalPromptTokens);
+                EditorGUILayout.LongField("Completion Tokens (Generated)", config.TotalCompletionTokens);
+                EditorGUILayout.LongField("Total Tokens", config.TotalTokens);
+                GUI.enabled = true;
                 // --- GENERATION SETTINGS ---
                 EditorGUILayout.Space(15);
                 EditorGUILayout.LabelField("Generation Settings", EditorStyles.boldLabel);

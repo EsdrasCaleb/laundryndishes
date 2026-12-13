@@ -12,12 +12,43 @@ using Debug = UnityEngine.Debug;
 namespace LaundryNDishes.Core
 {
     [Serializable]
-    internal class ChatRequest { public string model; public List<ChatMessage> messages; public float temperature; public int max_tokens; }
+    internal class ChatRequest
+    {
+        public string model;
+        public List<ChatMessage> messages;
+        public float temperature;
+        public int max_tokens;
+    }
 
     [Serializable]
-    internal class ChatResponse { public List<Choice> choices; }
+    internal class ChatResponse
+    {
+        public List<Choice> choices;
+        public Usage usage;
+    }
+
     [Serializable]
-    internal class Choice { public ChatMessage message; }
+    internal class Choice
+    {
+        public ResponseMessage message;
+    }
+
+    [Serializable]
+    internal class ResponseMessage
+    {
+        public string role;
+        public string content;
+        public string reasoning_content;
+        public string reasoning;
+    }
+
+    [Serializable]
+    internal class Usage
+    {
+        public int prompt_tokens;
+        public int completion_tokens;
+        public int total_tokens;
+    }
 
     public class OpenAIRestService : ILLMService
     {
@@ -29,13 +60,10 @@ namespace LaundryNDishes.Core
         {
             try
             {
-                // 0. Aborta imediatamente se o usuário já clicou em cancelar antes de começar
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // 0.5. Aguarda o intervalo mínimo entre requisições, se configurado (> 0 ms)
                 await EnforceRateLimitAsync(requestData.MinRequestIntervalMs, debug, cancellationToken);
 
-                // 1. Construir o objeto da requisição de forma segura.
                 var requestBody = new ChatRequest
                 {
                     model = requestData.LlmModel,
@@ -44,7 +72,6 @@ namespace LaundryNDishes.Core
                     max_tokens = requestData.MaxTokens
                 };
 
-                // 2. Serializar para JSON usando a ferramenta da Unity.
                 string jsonRequestBody = JsonUtility.ToJson(requestBody);
                 var content = new StringContent(jsonRequestBody, Encoding.UTF8, "application/json");
 
@@ -53,7 +80,6 @@ namespace LaundryNDishes.Core
                     Debug.Log($"Request: \n{jsonRequestBody}");
                 }
 
-                // 3. Configurar e enviar a requisição usando um HttpRequestMessage para mais controle.
                 using (var requestMessage = new HttpRequestMessage(HttpMethod.Post, requestData.LlmServerUrl))
                 {
                     requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", requestData.LlmApiKey);
@@ -73,10 +99,28 @@ namespace LaundryNDishes.Core
                         }
 
                         var chatResponse = JsonUtility.FromJson<ChatResponse>(responseData);
+                        var message = (chatResponse?.choices != null && chatResponse.choices.Count > 0)
+                            ? chatResponse.choices[0]?.message
+                            : null;
+
+                        int promptTokens = chatResponse?.usage?.prompt_tokens ?? 0;
+                        int completionTokens = chatResponse?.usage?.completion_tokens ?? 0;
+                        int totalTokens = chatResponse?.usage?.total_tokens ?? 0;
+                        if (totalTokens <= 0)
+                            totalTokens = promptTokens + completionTokens;
+
+                        string reasoning = !string.IsNullOrEmpty(message?.reasoning_content)
+                            ? message.reasoning_content.Trim()
+                            : (!string.IsNullOrEmpty(message?.reasoning) ? message.reasoning.Trim() : null);
+
                         return new LLMResponse
                         {
                             Success = true,
-                            Content = chatResponse?.choices?[0]?.message?.content?.Trim()
+                            Content = message?.content?.Trim(),
+                            ReasoningContent = reasoning,
+                            PromptTokens = promptTokens,
+                            CompletionTokens = completionTokens,
+                            TotalTokens = totalTokens
                         };
                     }
                     else

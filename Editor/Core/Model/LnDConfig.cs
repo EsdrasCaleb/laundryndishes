@@ -46,6 +46,8 @@ namespace LaundryNDishes.Core
         [SerializeField] private string tokenizerPath = "";
         [SerializeField] private float temperature = 0.7f;
         [SerializeField] private int maxTokens = 2048;
+        [SerializeField] private long _totalPromptTokens;
+        [SerializeField] private long _totalCompletionTokens;
         
         // Estes campos abaixo SEMPRE ficam restritos apenas ao ProjectSettings (nunca vão para o EditorPrefs)
         [SerializeField] private AssemblyDefinitionAsset mainProjectAssembly;
@@ -90,9 +92,9 @@ namespace LaundryNDishes.Core
         public bool DefaultTearDown { get => defaultTearDown; set => defaultTearDown = value; }
         public DefaultAsset CustomTemplatesFolder { get => customTemplatesFolder; set => customTemplatesFolder = value; }
         public TestDatabase ActiveDatabase { get => activeDatabase; private set => activeDatabase = value; }
-        public string CsvReportPath { get; set; } = string.Empty;
-        public string PromptRecordPath { get; set; } = string.Empty;
-        public string ReportTempString { get; set; } = string.Empty;
+        public long TotalPromptTokens => _totalPromptTokens;
+        public long TotalCompletionTokens => _totalCompletionTokens;
+        public long TotalTokens => _totalPromptTokens + _totalCompletionTokens;
         public float CorrectionTemperature { get; set; } = 0.0f;
         /// <summary>
         /// Define qual backend nativo do Llama.cpp está carregado na máquina atual. O padrão é CPU_AVX2.
@@ -111,6 +113,23 @@ namespace LaundryNDishes.Core
                     Save(); // Salva no arquivo .asset imediatamente ao mudar
                 }
             }
+        }
+        
+        public void AddTokenUsage(int promptTokens, int completionTokens)
+        {
+            if (promptTokens <= 0 && completionTokens <= 0) return;
+
+            _totalPromptTokens += Math.Max(0, promptTokens);
+            _totalCompletionTokens += Math.Max(0, completionTokens);
+            EditorUtility.SetDirty(this);
+        }
+
+        public void ResetTokenCounters()
+        {
+            _totalPromptTokens = 0;
+            _totalCompletionTokens = 0;
+            EditorUtility.SetDirty(this);
+            Save();
         }
         
         public LlamaCppHardwareBackend DetectedHardware => detectedHardware;
@@ -317,8 +336,6 @@ namespace LaundryNDishes.Core
                     enableTestCase = enableTestCase,
                     showAllLLmComm = showAllLLmComm,
                     defaultTearDown = defaultTearDown,
-                    csvReportPath = CsvReportPath,
-                    promptRecordPath = PromptRecordPath
                 };
 
                 JsonUtility.FromJsonOverwrite(jsonContent, dto);
@@ -344,10 +361,6 @@ namespace LaundryNDishes.Core
                 enableTestCase = dto.enableTestCase;
                 showAllLLmComm = dto.showAllLLmComm;
                 defaultTearDown = dto.defaultTearDown;
-
-                // Campos exclusivos de execução via JSON
-                CsvReportPath = dto.csvReportPath ?? string.Empty;
-                PromptRecordPath = dto.promptRecordPath ?? string.Empty;
 
                 Debug.Log($"[LnD Config] Configurações carregadas com sucesso de: {jsonFilePath}");
                 return true;

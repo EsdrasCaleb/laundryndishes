@@ -9,6 +9,7 @@ namespace LaundryNDishes.Core
     {
         // --- Informações do Código em Teste (SUT) ---
         public string SutClass { get; set; }
+        public string SutClassName { get; set; }
         public string TargetMethod { get; set; }
 
         // --- Flags de Arquitetura ---
@@ -82,6 +83,7 @@ namespace LaundryNDishes.Core
             return new PromptContextData
             {
                 SutClass = SutClass,
+                SutClassName = SutClassName,
                 TargetMethod = TargetMethod,
                 IsPureCSharp = IsPureCSharp,
                 IsUnityLifecycle = IsUnityLifecycle,

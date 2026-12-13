@@ -115,36 +115,47 @@ namespace LaundryNDishes.Core
 
             if (testClasses.Count == 0) return sourceCode;
 
-            const string setUpBodyCode = @"
-                    var __lndScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-                    yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(__lndScene.name, UnityEngine.SceneManagement.LoadSceneMode.Single);
-            ";
+            StatementSyntax resetCall = SyntaxFactory.ParseStatement("yield return __LnDResetEnvironment();");
 
-            const string tearDownBodyCode = @"
-                    var __lndRoots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
-                    foreach (var __lndGo in __lndRoots)
+            MemberDeclarationSyntax defaultSetUpMethod = SyntaxFactory.ParseMemberDeclaration(@"
+                [UnityEngine.TestTools.UnitySetUp]
+                public System.Collections.IEnumerator LnDDefaultSetUp()
+                {
+                    yield return __LnDResetEnvironment();
+                }
+            ");
+
+            MemberDeclarationSyntax defaultTearDownMethod = SyntaxFactory.ParseMemberDeclaration(@"
+                [UnityEngine.TestTools.UnityTearDown]
+                public System.Collections.IEnumerator LnDDefaultTearDown()
+                {
+                    yield return __LnDResetEnvironment();
+                }
+            ");
+
+            MemberDeclarationSyntax resetHelperMethod = SyntaxFactory.ParseMemberDeclaration(@"
+                private System.Collections.IEnumerator __LnDResetEnvironment()
+                {
+                    var __lndCleanScene = UnityEngine.SceneManagement.SceneManager.CreateScene(""__LnDClean_"" + System.Guid.NewGuid().ToString(""N""));
+                    UnityEngine.SceneManagement.SceneManager.SetActiveScene(__lndCleanScene);
+
+                    var __lndProbe = new UnityEngine.GameObject(""__LnDDontDestroyProbe"");
+                    UnityEngine.Object.DontDestroyOnLoad(__lndProbe);
+                    var __lndDontDestroyRoots = __lndProbe.scene.GetRootGameObjects();
+                    UnityEngine.Object.DestroyImmediate(__lndProbe);
+
+                    foreach (var __lndGo in __lndDontDestroyRoots)
                     {
-                        if (__lndGo != null)
+                        if (__lndGo != null &&
+                            __lndGo.name != ""Code-based tests runner"" &&
+                            __lndGo.GetComponent(""PlaymodeTestsController"") == null)
                         {
                             UnityEngine.Object.DestroyImmediate(__lndGo);
                         }
                     }
+
                     yield return null;
-            ";
-
-            var setUpStatements = ((BlockSyntax)SyntaxFactory.ParseStatement($"{{{setUpBodyCode}}}")).Statements;
-            var tearDownStatements = ((BlockSyntax)SyntaxFactory.ParseStatement($"{{{tearDownBodyCode}}}")).Statements;
-
-            MemberDeclarationSyntax defaultSetUpMethod = SyntaxFactory.ParseMemberDeclaration($@"
-                [UnityEngine.TestTools.UnitySetUp]
-                public System.Collections.IEnumerator LnDDefaultReloadScene()
-                {{{setUpBodyCode}        }}
-            ");
-
-            MemberDeclarationSyntax defaultTearDownMethod = SyntaxFactory.ParseMemberDeclaration($@"
-                [UnityEngine.TestTools.UnityTearDown]
-                public System.Collections.IEnumerator LnDDefaultClearScene()
-                {{{tearDownBodyCode}        }}
+                }
             ");
 
             Func<MethodDeclarationSyntax, string, bool> hasAttribute = (method, shortName) =>
@@ -167,7 +178,7 @@ namespace LaundryNDishes.Core
 
                 var updatedClass = currentClass;
 
-                // 1. UnitySetUp: injeta no início do existente ou adiciona o método completo
+                // 1. UnitySetUp: injeta no início do existente ou cria o padrão
                 var existingSetUp = updatedClass.Members
                     .OfType<MethodDeclarationSyntax>()
                     .FirstOrDefault(m => hasAttribute(m, "UnitySetUp"));
@@ -177,7 +188,7 @@ namespace LaundryNDishes.Core
                     if (existingSetUp.Body != null)
                     {
                         var updatedBody = existingSetUp.Body.WithStatements(
-                            existingSetUp.Body.Statements.InsertRange(0, setUpStatements));
+                            existingSetUp.Body.Statements.Insert(0, resetCall));
                         updatedClass = updatedClass.ReplaceNode(existingSetUp, existingSetUp.WithBody(updatedBody));
                     }
                     else if (existingSetUp.ExpressionBody != null)
@@ -194,7 +205,7 @@ namespace LaundryNDishes.Core
                         var updatedMethod = existingSetUp
                             .WithExpressionBody(null)
                             .WithSemicolonToken(default)
-                            .WithBody(SyntaxFactory.Block(setUpStatements.AddRange(originalRun)));
+                            .WithBody(SyntaxFactory.Block(originalRun.Insert(0, resetCall)));
 
                         updatedClass = updatedClass.ReplaceNode(existingSetUp, updatedMethod);
                     }
@@ -204,7 +215,7 @@ namespace LaundryNDishes.Core
                     updatedClass = updatedClass.WithMembers(updatedClass.Members.Insert(0, defaultSetUpMethod));
                 }
 
-                // 2. UnityTearDown: injeta no final do existente ou adiciona o método completo
+                // 2. UnityTearDown: injeta no final do existente ou cria o padrão
                 var existingTearDown = updatedClass.Members
                     .OfType<MethodDeclarationSyntax>()
                     .FirstOrDefault(m => hasAttribute(m, "UnityTearDown"));
@@ -214,7 +225,7 @@ namespace LaundryNDishes.Core
                     if (existingTearDown.Body != null)
                     {
                         var updatedBody = existingTearDown.Body.WithStatements(
-                            existingTearDown.Body.Statements.AddRange(tearDownStatements));
+                            existingTearDown.Body.Statements.Add(resetCall));
                         updatedClass = updatedClass.ReplaceNode(existingTearDown, existingTearDown.WithBody(updatedBody));
                     }
                     else if (existingTearDown.ExpressionBody != null)
@@ -231,7 +242,7 @@ namespace LaundryNDishes.Core
                         var updatedMethod = existingTearDown
                             .WithExpressionBody(null)
                             .WithSemicolonToken(default)
-                            .WithBody(SyntaxFactory.Block(originalRun.AddRange(tearDownStatements)));
+                            .WithBody(SyntaxFactory.Block(originalRun.Add(resetCall)));
 
                         updatedClass = updatedClass.ReplaceNode(existingTearDown, updatedMethod);
                     }
@@ -240,6 +251,9 @@ namespace LaundryNDishes.Core
                 {
                     updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(defaultTearDownMethod));
                 }
+
+                // 3. Adiciona o helper privado de reset na classe
+                updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(resetHelperMethod));
 
                 root = root.ReplaceNode(currentClass, updatedClass);
             }

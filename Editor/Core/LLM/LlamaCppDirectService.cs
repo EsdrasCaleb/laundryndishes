@@ -1,7 +1,6 @@
 using LLama;
 using LLama.Common;
 using System;
-using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,25 +13,22 @@ namespace LaundryNDishes.Core
     public class LlamaCppDirectService : ILLMService
     {
         private static bool _nativeLogConfigured = false;
-        
+
         public async Task<LLMResponse> GetResponseAsync(LLMRequestData requestData, bool debug = false, CancellationToken cancellationToken = default)
         {
-
-            // 1. ATIVA LOGS NATIVOS DO C++ PARA VOCÊ VER A IA TRABALHANDO NOS BASTIDORES
             if (!_nativeLogConfigured && debug)
             {
-                try 
+                try
                 {
-                    NativeLibraryConfig.All.WithLogCallback((level, message) => 
+                    NativeLibraryConfig.All.WithLogCallback((level, message) =>
                     {
-                        // Filtra apenas avisos importantes ou erros para não fludar o console
                         if (level == LLamaLogLevel.Error)
                             Debug.LogError($"[LLama C++ Native] {message}");
                         else if (message.Contains("load") || message.Contains("eval"))
                             Debug.Log($"<color=cyan>[LLama C++ Native] {message.Trim()}</color>");
                     });
                     _nativeLogConfigured = true;
-                } 
+                }
                 catch { /* Ignora se a versão não suportar callback */ }
             }
 
@@ -40,7 +36,6 @@ namespace LaundryNDishes.Core
             {
                 if (debug) Debug.Log("<color=yellow>[LnD] Iniciando carregamento do modelo na memória RAM...</color>");
 
-                // 2. EXECUTANDO EM BACKGROUND COM SUPORTE A CANCELAMENTO
                 return await Task.Run<LLMResponse>(async () =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -55,16 +50,12 @@ namespace LaundryNDishes.Core
                     using var context = weights.CreateContext(parameters);
                     var executor = new InteractiveExecutor(context);
 
-                    // ====================================================================
-                    // TRADUÇÃO DO PROMPT (Sua Correção!)
-                    // ====================================================================
                     var chatHistory = new ChatHistory();
                     var mensagens = requestData.GeneratedPrompt.Messages;
 
                     if (mensagens == null || mensagens.Count == 0)
                         throw new Exception("[LnD] O prompt gerado não possui mensagens.");
 
-                    // Converte a string "system", "user" ou "assistant" para o Enum do LLamaSharp
                     AuthorRole ConverterRole(string role) => (role?.ToLower().Trim()) switch
                     {
                         "system" => AuthorRole.System,
@@ -72,31 +63,32 @@ namespace LaundryNDishes.Core
                         _ => AuthorRole.User
                     };
 
-                    // 1. Adiciona TODAS as mensagens anteriores (ex: a sua mensagem de SYSTEM) no histórico
+                    var promptTextBuilder = new StringBuilder();
                     for (int i = 0; i < mensagens.Count - 1; i++)
                     {
                         chatHistory.AddMessage(ConverterRole(mensagens[i].role), mensagens[i].content);
+                        promptTextBuilder.AppendLine($"{mensagens[i].role}: {mensagens[i].content}");
                     }
 
-                    // 2. Separa a ÚLTIMA mensagem (que será sempre a sua mensagem de USER) para ser o gatilho
                     var ultimaMsg = mensagens[mensagens.Count - 1];
+                    promptTextBuilder.AppendLine($"{ultimaMsg.role}: {ultimaMsg.content}");
                     var mensagemGatilho = new ChatHistory.Message(ConverterRole(ultimaMsg.role), ultimaMsg.content);
 
-                    // Cria a sessão já com o SYSTEM gravado na memória do modelo
+                    int promptTokens = SafeCountTokens(context, promptTextBuilder.ToString(), addBos: true);
+
                     var session = new ChatSession(executor, chatHistory);
-                    
+
                     var samplingParams = new DefaultSamplingPipeline { Temperature = requestData.Temperature };
-                    var inferenceParams = new InferenceParams() { MaxTokens = requestData.MaxTokens, SamplingPipeline = samplingParams };
+                    var inferenceParams = new InferenceParams { MaxTokens = requestData.MaxTokens, SamplingPipeline = samplingParams };
 
                     if (debug) Debug.Log("<color=yellow>[LnD] Lendo prompt de Sistema e Usuário na CPU...</color>");
 
                     var sb = new StringBuilder();
-                    
-                    // 3. Dispara a IA enviando a mensagem do USER
                     var responseStream = session.ChatAsync(mensagemGatilho, inferenceParams, cancellationToken);
-                    
+
                     bool firstTokenReceived = false;
-                    StringBuilder lineBuffer = new StringBuilder();
+                    int streamedChunks = 0;
+                    var lineBuffer = new StringBuilder();
 
                     await foreach (var token in responseStream.WithCancellation(cancellationToken))
                     {
@@ -105,9 +97,9 @@ namespace LaundryNDishes.Core
                         if (!firstTokenReceived)
                         {
                             firstTokenReceived = true;
-                            //if (debug) Debug.Log("<color=green>⚡ [LnD] Primeiro token gerado! Escrevendo resposta...</color>");
                         }
 
+                        streamedChunks++;
                         sb.Append(token);
 
                         if (debug)
@@ -115,7 +107,6 @@ namespace LaundryNDishes.Core
                             lineBuffer.Append(token);
                             if (token.Contains("\n"))
                             {
-                                //Debug.Log($"<color=white>[LnD AI]: {lineBuffer.ToString().TrimEnd()}</color>");
                                 lineBuffer.Clear();
                             }
                         }
@@ -126,12 +117,23 @@ namespace LaundryNDishes.Core
                         Debug.Log($"<color=white>[LnD AI]: {lineBuffer.ToString()}</color>");
                     }
 
-                    return new LLMResponse { Success = true, Content = sb.ToString() };
+                    string outputText = sb.ToString();
+                    int completionTokens = SafeCountTokens(context, outputText, addBos: false);
+                    if (completionTokens <= 0 && streamedChunks > 0)
+                        completionTokens = streamedChunks;
+
+                    return new LLMResponse
+                    {
+                        Success = true,
+                        Content = outputText,
+                        PromptTokens = promptTokens,
+                        CompletionTokens = completionTokens,
+                        TotalTokens = promptTokens + completionTokens
+                    };
                 }, cancellationToken);
             }
             catch (OperationCanceledException)
             {
-                // Tratamento elegante para quando o usuário clica em Cancelar
                 Debug.LogWarning("[LnD] A geração de testes foi cancelada pelo usuário. Memória liberada.");
                 return new LLMResponse { Success = false, ErrorMessage = "Geração cancelada pelo usuário." };
             }
@@ -143,6 +145,21 @@ namespace LaundryNDishes.Core
                 }
                 Debug.LogError($"Erro na inferência local: {ex.Message}");
                 return new LLMResponse { Success = false, ErrorMessage = ex.Message };
+            }
+        }
+
+        private static int SafeCountTokens(LLamaContext context, string text, bool addBos)
+        {
+            if (context == null || string.IsNullOrEmpty(text))
+                return 0;
+
+            try
+            {
+                return context.Tokenize(text, addBos, false).Length;
+            }
+            catch
+            {
+                return 0;
             }
         }
     }

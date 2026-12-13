@@ -1,59 +1,67 @@
 ﻿namespace LnDTests.Ball_Awake_TC01_Test
 {
+using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
-using System.Collections;
 
 public class BallTests
 {
 
                 [UnityEngine.TestTools.UnitySetUp]
-                public System.Collections.IEnumerator LnDDefaultReloadScene()
+                public System.Collections.IEnumerator LnDDefaultSetUp()
                 {
-                    var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-                    yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(scene.name, UnityEngine.SceneManagement.LoadSceneMode.Single);
-                }
-
-                [UnityEngine.TestTools.UnityTearDown]
-                public System.Collections.IEnumerator LnDDefaultClearScene()
-                {
-                    var roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
-                    foreach (var go in roots)
-                    {
-                        if (go != null)
-                        {
-                            UnityEngine.Object.DestroyImmediate(go);
-                        }
-                    }
-                    yield return null; 
+                    yield return __LnDResetEnvironment();
                 }
     [UnityTest]
-    public IEnumerator Awake_AssignsRigidbody2D_WhenBallActivatedInScene()
+    public IEnumerator Awake_ActiveBall_AssignsAttachedRigidbody2D()
     {
-        // Arrange: Load the Breakout scene
-        yield return SceneManager.LoadSceneAsync("Assets/com.esdrascaleb.laundryndishes/Examples/Scenes/Breakout.unity");
+        // Arrange: Load the scene containing the Ball GameObject
+        SceneManager.LoadScene("Assets/com.esdrascaleb.laundryndishes/Examples/Scenes/Breakout.unity");
         yield return null;
 
-        // Locate the Ball GameObject and its Ball component
+        // Act: Awake is invoked automatically by Unity when the scene loads
         GameObject ballObject = GameObject.Find("Ball");
-        Assert.IsNotNull(ballObject, "Ball GameObject was not found in the Breakout scene.");
+
+        // Assert: Verify the Ball GameObject exists before accessing its components
+        Assert.IsNotNull(ballObject, "The Ball GameObject should be present in the loaded scene.");
 
         Ball ball = ballObject.GetComponent<Ball>();
-        Assert.IsNotNull(ball, "Ball component was not found on the Ball GameObject.");
 
-        // Confirm the Rigidbody2D component exists on the GameObject
-        Rigidbody2D attachedRb = ballObject.GetComponent<Rigidbody2D>();
-        Assert.IsNotNull(attachedRb, "Rigidbody2D component was not found on the Ball GameObject.");
-
-        // Act: Activate the Ball GameObject to trigger Awake
-        ballObject.SetActive(true);
-        yield return null;
-
-        // Assert: Awake should have assigned the Rigidbody2D reference
-        Assert.IsNotNull(ball.rb, "Ball.rb should not be null after Awake.");
-        Assert.AreEqual(attachedRb, ball.rb, "Ball.rb should reference the same Rigidbody2D instance attached to the Ball GameObject.");
+        // Assert
+        Assert.IsNotNull(ball, "The Ball component should exist on the Ball GameObject.");
+        Assert.IsNotNull(ball.rb, "Ball.rb should not be null after Awake executes.");
+        Assert.AreSame(ballObject.GetComponent<Rigidbody2D>(), ball.rb, "Ball.rb should reference the Rigidbody2D component attached to the Ball GameObject.");
     }
+
+                [UnityEngine.TestTools.UnityTearDown]
+                public System.Collections.IEnumerator LnDDefaultTearDown()
+                {
+                    yield return __LnDResetEnvironment();
+                }
+
+                private System.Collections.IEnumerator __LnDResetEnvironment()
+                {
+                    var __lndCleanScene = UnityEngine.SceneManagement.SceneManager.CreateScene("__LnDClean_" + System.Guid.NewGuid().ToString("N"));
+                    UnityEngine.SceneManagement.SceneManager.SetActiveScene(__lndCleanScene);
+
+                    var __lndProbe = new UnityEngine.GameObject("__LnDDontDestroyProbe");
+                    UnityEngine.Object.DontDestroyOnLoad(__lndProbe);
+                    var __lndDontDestroyRoots = __lndProbe.scene.GetRootGameObjects();
+                    UnityEngine.Object.DestroyImmediate(__lndProbe);
+
+                    foreach (var __lndGo in __lndDontDestroyRoots)
+                    {
+                        if (__lndGo != null &&
+                            __lndGo.name != "Code-based tests runner" &&
+                            __lndGo.GetComponent("PlaymodeTestsController") == null)
+                        {
+                            UnityEngine.Object.DestroyImmediate(__lndGo);
+                        }
+                    }
+
+                    yield return null;
+                }
 }
 }

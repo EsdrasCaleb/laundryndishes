@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using LaundryNDishes.Telemetry;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -34,23 +35,16 @@ namespace LaundryNDishes.Core
     {
         public enum GeneratingStep
         {
-            Idle,
-            GettingIntention,
-            GeneratingTestCases,
-            GeneratingCode,
-            EnhancingCode,
-            CorrectingCode,
-            SavingFile,
-            UpdatingDatabase,
-            Finished
+            Idle, GettingIntention, GeneratingTestCases, GeneratingCode,
+            EnhancingCode, CorrectingCode, SavingFile, UpdatingDatabase, Finished
         }
 
         public event Action<string> OnProgressLog;
 
         public GeneratingStep CurrentStep { get; private set; } = GeneratingStep.Idle;
         public string GeneratedTestCode { get; private set; }
-
         public TestEnhancer Enhancer { get; }
+        public BenchmarkReporter Reporter { get; }
 
         private readonly ILLMService _llmService;
         private readonly LnDConfig _config;
@@ -59,10 +53,11 @@ namespace LaundryNDishes.Core
         private readonly TestCodePostProcessor _postProcessor;
         private readonly SceneContextExtractor _sceneContextExtractor;
 
-        public UnitTestGenerator(ILLMService llmService, LnDConfig config)
+        public UnitTestGenerator(ILLMService llmService, LnDConfig config, BenchmarkReporter reporter = null)
         {
             _llmService = llmService;
             _config = config;
+            Reporter = reporter;
             _promptBuilder = new PromptBuilder();
             _contextAnalyzer = new SutContextAnalyzer();
             _postProcessor = new TestCodePostProcessor(_config, Log);
@@ -79,10 +74,7 @@ namespace LaundryNDishes.Core
         }
 
         #region High-Level Pipelines
-
-        /// <summary>
-        /// Pipeline completo: Contexto Reduzido/Estendido -> Intenção -> Test Cases -> (Gerar -> Melhorar -> Validar/Corrigir -> Salvar).
-        /// </summary>
+        
         public async Task Generate(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken = default)
         {
             if (DoesTestExist(targetScript, context))
@@ -91,50 +83,39 @@ namespace LaundryNDishes.Core
                 return;
             }
 
-            // 1. Prepara contexto reduzido + estendido logo no início (usado desde a intenção)
             PromptContextData workingContext = PrepareContext(targetScript, context);
 
-            // 2. Intenção (se habilitado e ainda não preenchido)
             if (_config.EnableIntentionPrompt && string.IsNullOrEmpty(workingContext.Intention))
             {
                 workingContext.Intention = await GetIntentionAsync(targetScript, workingContext, cancellationToken);
                 context.Intention = workingContext.Intention;
             }
 
-            // 3. Test cases (ou [null] se desabilitado / fallback)
             List<TestCaseData> testCases = await ResolveTestCasesAsync(targetScript, workingContext, cancellationToken);
 
-            // 4. Para cada test case: Gerar -> Melhorar -> Validar/Corrigir -> Salvar
             foreach (TestCaseData testCase in testCases)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
                 PromptContextData caseContext = workingContext.Clone();
                 caseContext.CurrentTestCase = testCase?.Clone();
-
-                await RunTestPipelineAsync(targetScript, caseContext, saveAndRegister: true, cancellationToken);
+                await RunTestPipelineAsync(targetScript, caseContext, cancellationToken);
             }
 
             CurrentStep = GeneratingStep.Finished;
         }
 
-        /// <summary>
-        /// Regenera um único teste a partir de intenção e/ou TestCase recebidos por parâmetro.
-        /// </summary>
         public async Task<TestGenerationResult> RegenerateTestAsync(
             MonoScript targetScript,
             PromptContextData baseContext,
             string intention = null,
             TestCaseData testCase = null,
-            bool saveAndRegister = true,
             CancellationToken cancellationToken = default)
         {
             PromptContextData workingContext = PrepareContext(targetScript, baseContext);
-
             if (intention != null) workingContext.Intention = intention;
             if (testCase != null) workingContext.CurrentTestCase = testCase.Clone();
 
-            TestGenerationResult result = await RunTestPipelineAsync(targetScript, workingContext, saveAndRegister, cancellationToken);
+            TestGenerationResult result = await RunTestPipelineAsync(targetScript, workingContext, cancellationToken);
             CurrentStep = GeneratingStep.Finished;
             return result;
         }
@@ -143,80 +124,42 @@ namespace LaundryNDishes.Core
 
         #region Standalone Stages
 
-        /// <summary>
-        /// Retorna uma cópia do contexto com SUT reduzido e EnhancedContext resolvido (com cache interno).
-        /// </summary>
         public PromptContextData PrepareContext(MonoScript targetScript, PromptContextData baseContext)
         {
-            PromptContextData prepared = baseContext != null ? baseContext.Clone() : new PromptContextData();
+            PromptContextData prepared = baseContext?.Clone() ?? new PromptContextData();
             string fullClassSource = ReadFullClassSource(targetScript, prepared.SutClass);
+            string sutName = targetScript != null ? targetScript.name : prepared.SutClassName;
 
-            var (reducedSutClass, enhancedContext) = _contextAnalyzer.BuildContext(
-                targetScript,
-                fullClassSource,
-                prepared.TargetMethod,
-                _config.MaxDepthOfEnhancedContext
-            );
+            if (string.IsNullOrEmpty(prepared.SutClassName))
+                prepared.SutClassName = sutName;
 
-            prepared.SutClass = reducedSutClass;
-            prepared.EnhancedContext = enhancedContext;
+            (prepared.SutClass, prepared.EnhancedContext) = _contextAnalyzer.BuildContext(
+                targetScript, fullClassSource, prepared.TargetMethod, _config.MaxDepthOfEnhancedContext);
+
             if (!prepared.IsPureCSharp)
             {
                 if (string.IsNullOrEmpty(prepared.SceneSnapshot) && !string.IsNullOrEmpty(prepared.AssociatedScene))
-                {
-                    prepared.SceneSnapshot = _sceneContextExtractor.ExtractSceneSnapshot(
-                        prepared.AssociatedScene,
-                        prepared.AssociatedObject,
-                        targetScript != null ? targetScript.name : null
-                    );
-                }
+                    prepared.SceneSnapshot = _sceneContextExtractor.ExtractSceneSnapshot(prepared.AssociatedScene, prepared.AssociatedObject, sutName);
 
-                if (string.IsNullOrEmpty(prepared.PrefabSnapshot) &&
-                    (prepared.RelatedPrefab != null || !string.IsNullOrEmpty(prepared.AssociatedPrefab)))
-                {
-                    prepared.PrefabSnapshot = _sceneContextExtractor.ExtractPrefabSnapshot(
-                        prepared.RelatedPrefab,
-                        prepared.AssociatedPrefab,
-                        prepared.AssociatedObject,
-                        targetScript != null ? targetScript.name : null
-                    );
-                }
+                if (string.IsNullOrEmpty(prepared.PrefabSnapshot) && (prepared.RelatedPrefab != null || !string.IsNullOrEmpty(prepared.AssociatedPrefab)))
+                    prepared.PrefabSnapshot = _sceneContextExtractor.ExtractPrefabSnapshot(prepared.RelatedPrefab, prepared.AssociatedPrefab, prepared.AssociatedObject, sutName);
             }
+
             return prepared;
         }
 
-        /// <summary>
-        /// Etapa 1: gera ou atualiza a intenção do método já usando o contexto reduzido + estendido.
-        /// </summary>
-        public async Task<string> GetIntentionAsync(
-            MonoScript targetScript,
-            PromptContextData context,
-            CancellationToken cancellationToken = default)
+        public async Task<string> GetIntentionAsync(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken = default)
         {
             CurrentStep = GeneratingStep.GettingIntention;
             Log("1. Gerando intenção do método...");
 
             PromptContextData prepared = PrepareContext(targetScript, context);
-            Prompt intentionPrompt = _promptBuilder.BuildIntentionPrompt(prepared);
-            var request = new LLMRequestData(intentionPrompt, _config, _config.CorrectionTemperature);
+            string content = await SendPromptAsync("Intention", _promptBuilder.BuildIntentionPrompt(prepared), prepared, cancellationToken, _config.CorrectionTemperature);
 
-            cancellationToken.ThrowIfCancellationRequested();
-            var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!response.Success)
-                throw new Exception("Falha ao obter a intenção: " + response.ErrorMessage);
-
-            if (string.IsNullOrWhiteSpace(response.Content))
-                throw new Exception("A LLM retornou 'content' vazio/null ao gerar a intenção (verifique max_tokens/reasoning).");
-
-            Log($"Intenção recebida: {response.Content}");
-            return response.Content;
+            Log($"Intenção recebida: {content}");
+            return content;
         }
 
-        /// <summary>
-        /// Etapa 2: gera os test cases a partir do contexto reduzido + estendido (e intenção opcional).
-        /// </summary>
         public async Task<List<TestCaseData>> GetTestCasesAsync(
             MonoScript targetScript,
             PromptContextData context,
@@ -229,62 +172,31 @@ namespace LaundryNDishes.Core
             PromptContextData prepared = PrepareContext(targetScript, context);
             if (intention != null) prepared.Intention = intention;
 
-            Prompt testCasesPrompt = _promptBuilder.BuildTestCasesPrompt(prepared);
-            var request = new LLMRequestData(testCasesPrompt, _config);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!response.Success)
-                throw new Exception("Falha ao obter test cases: " + response.ErrorMessage);
-
-            if (string.IsNullOrWhiteSpace(response.Content))
-                throw new Exception("A LLM retornou 'content' vazio/null (verifique se max_tokens foi totalmente consumido pelo reasoning).");
-
-            string cleanJson = CodeParser.ExtractJson(response.Content);
+            string content = await SendPromptAsync("TestScenarios", _promptBuilder.BuildTestCasesPrompt(prepared), prepared, cancellationToken);
+            string cleanJson = CodeParser.ExtractJson(content);
             var parsed = JsonUtility.FromJson<TestCaseResponse>(cleanJson);
-            if (parsed == null || parsed.testCases == null)
+
+            if (parsed?.testCases == null)
                 throw new Exception($"Não foi possível parsear os test cases do JSON retornado:\n{cleanJson}");
 
             Log($"{parsed.testCases.Count} test cases gerados.");
             return parsed.testCases;
         }
 
-        /// <summary>
-        /// Etapa 3: gera apenas o código bruto do teste (sem compilar e sem corrigir).
-        /// </summary>
-        public async Task<string> GenerateRawCodeAsync(
-            PromptContextData context,
-            CancellationToken cancellationToken = default)
+        public async Task<string> GenerateRawCodeAsync(PromptContextData context, CancellationToken cancellationToken = default)
         {
             CurrentStep = GeneratingStep.GeneratingCode;
             Log("2. Gerando código inicial de teste...");
 
-            Prompt testPrompt = _promptBuilder.BuildGeneratorPrompt(context);
-            var request = new LLMRequestData(testPrompt, _config);
+            string content = await SendPromptAsync("Generation", _promptBuilder.BuildGeneratorPrompt(context), context, cancellationToken);
+            string extractedCode = CodeParser.ExtractTestCode(content);
 
-            cancellationToken.ThrowIfCancellationRequested();
-            var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!response.Success)
-                throw new Exception("Falha ao gerar o código: " + response.ErrorMessage);
-
-            if (string.IsNullOrWhiteSpace(response.Content))
-                throw new Exception("A LLM retornou 'content' vazio/null na geração de código (verifique max_tokens/reasoning).");
-
-            string extractedCode = CodeParser.ExtractTestCode(response.Content);
             if (string.IsNullOrWhiteSpace(extractedCode))
                 throw new Exception("Nenhum bloco de código C# foi extraído da resposta da LLM.");
 
             return extractedCode;
         }
 
-        /// <summary>
-        /// Etapa 5 (único ponto de validação e correção): valida uma vez por iteração e corrige até MaxCorrections.
-        /// Só retorna Success = true se o código final compilar.
-        /// </summary>
         public async Task<CodeCorrectionResult> ValidateAndCorrectCodeAsync(
             MonoScript targetScript,
             PromptContextData context,
@@ -293,6 +205,9 @@ namespace LaundryNDishes.Core
         {
             string folder = GetDestinationFolder(context.IsPureCSharp);
             PromptContextData workingContext = context.Clone();
+            if (string.IsNullOrEmpty(workingContext.SutClassName) && targetScript != null)
+                workingContext.SutClassName = targetScript.name;
+
             string currentCode = initialCode;
             string lastErrors = null;
             int correctionsMade = 0;
@@ -313,20 +228,14 @@ namespace LaundryNDishes.Core
                             ? "Código validado com sucesso (sem necessidade de correção)!"
                             : $"Código corrigido e validado com sucesso após {correctionsMade} correção(ões)!");
 
-                        return new CodeCorrectionResult
-                        {
-                            Success = true,
-                            Code = currentCode,
-                            CorrectionsMade = correctionsMade
-                        };
+                        return new CodeCorrectionResult { Success = true, Code = currentCode, CorrectionsMade = correctionsMade };
                     }
 
                     lastErrors = validationErrors;
                     needsValidation = false;
                 }
 
-                if (attempt == _config.MaxCorrections) // more tham max not corrected break
-                    break;
+                if (attempt == _config.MaxCorrections) break;
 
                 CurrentStep = GeneratingStep.CorrectingCode;
                 correctionsMade++;
@@ -335,11 +244,12 @@ namespace LaundryNDishes.Core
                 workingContext.Code = currentCode;
                 workingContext.Errors = lastErrors;
 
-                Prompt correctionPrompt = _promptBuilder.BuildCorrectionPrompt(workingContext);
-                var request = new LLMRequestData(correctionPrompt, _config, _config.CorrectionTemperature);
-
-                var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
+                var response = await ExecuteLLMCallAsync(
+                    "Correction",
+                    _promptBuilder.BuildCorrectionPrompt(workingContext),
+                    workingContext,
+                    cancellationToken,
+                    _config.CorrectionTemperature);
 
                 if (!response.Success)
                 {
@@ -358,97 +268,113 @@ namespace LaundryNDishes.Core
                 needsValidation = true;
             }
 
-            return new CodeCorrectionResult
-            {
-                Success = false,
-                Code = currentCode,
-                CorrectionsMade = correctionsMade,
-                LastErrors = lastErrors
-            };
+            return new CodeCorrectionResult { Success = false, Code = currentCode, CorrectionsMade = correctionsMade, LastErrors = lastErrors };
         }
 
         #endregion
 
         #region Internal Loop & Persistence
 
+        private async Task<LLMResponse> ExecuteLLMCallAsync(
+            string step,
+            Prompt prompt,
+            PromptContextData context,
+            CancellationToken cancellationToken,
+            float? temperatureOverride = null)
+        {
+            var request = new LLMRequestData(prompt, _config, temperatureOverride);
+            var callWatch = Stopwatch.StartNew();
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
+            callWatch.Stop();
+
+            if (response != null)
+            {
+                _config?.AddTokenUsage(response.PromptTokens, response.CompletionTokens);
+                _config?.Save();
+            }
+
+            Reporter?.RecordPrompt(step, context, request, response, callWatch.ElapsedMilliseconds);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return response;
+        }
+
+        private async Task<string> SendPromptAsync(
+            string step,
+            Prompt prompt,
+            PromptContextData context,
+            CancellationToken cancellationToken,
+            float? temperatureOverride = null)
+        {
+            var response = await ExecuteLLMCallAsync(step, prompt, context, cancellationToken, temperatureOverride);
+
+            if (!response.Success)
+                throw new Exception($"Falha na etapa '{step}': {response.ErrorMessage}");
+
+            if (string.IsNullOrWhiteSpace(response.Content))
+                throw new Exception($"A LLM retornou 'content' vazio/null na etapa '{step}' (verifique max_tokens/reasoning).");
+
+            return response.Content;
+        }
+        
         private async Task<TestGenerationResult> RunTestPipelineAsync(
             MonoScript targetScript,
             PromptContextData targetContext,
-            bool saveAndRegister,
             CancellationToken cancellationToken)
         {
+            if (string.IsNullOrEmpty(targetContext.SutClassName) && targetScript != null)
+                targetContext.SutClassName = targetScript.name;
+
             TestCaseData testCase = targetContext.CurrentTestCase;
             string label = testCase != null && testCase.HasContent ? testCase.GetDisplayTitle() : targetContext.TargetMethod;
-            string reportMethodName = testCase != null && !string.IsNullOrWhiteSpace(testCase.id)
-                ? $"{targetContext.TargetMethod}_{testCase.id}"
-                : targetContext.TargetMethod;
-            string testTypeName = targetContext.IsPureCSharp ? "Editor" : "PlayMode";
             string destinationFolder = GetDestinationFolder(targetContext.IsPureCSharp);
 
             Log($"--- Gerando teste para {label} ---");
 
+            Reporter?.BeginTestScope();
             var stopwatch = Stopwatch.StartNew();
-            int attempts = 0;
-            int totalCorrections = 0;
+            int attempts = 0, totalCorrections = 0;
             string lastErrorMessage = null;
 
             for (int i = 0; i < _config.MaxAttempts; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 attempts = i;
+                Reporter?.BeginAttempt();
 
                 try
                 {
-                    // 1. Geração pura
                     string candidateCode = await GenerateRawCodeAsync(targetContext, cancellationToken);
 
-                    // 2. Melhoria (direto no TestEnhancer, sem corrigir lá dentro)
                     if (_config.MaxLoopOfTestEnhancement > 0)
                     {
                         CurrentStep = GeneratingStep.EnhancingCode;
                         candidateCode = await Enhancer.EnhanceAsync(targetContext, candidateCode, cancellationToken);
                     }
 
-                    // 3. Validação e Correção (único ponto de compilação e correção)
-                    CodeCorrectionResult correction = await ValidateAndCorrectCodeAsync(
-                        targetScript, targetContext, candidateCode, cancellationToken);
-
+                    CodeCorrectionResult correction = await ValidateAndCorrectCodeAsync(targetScript, targetContext, candidateCode, cancellationToken);
                     totalCorrections += correction.CorrectionsMade;
 
                     if (!correction.Success)
                     {
+                        Reporter?.FlushAttempt(succeeded: false);
                         lastErrorMessage = $"Código não compilou após {correction.CorrectionsMade} correção(ões).";
                         Log($"Tentativa {i + 1}/{_config.MaxAttempts} falhou para {label}: {lastErrorMessage}");
                         continue;
                     }
 
-                    string finalCode = correction.Code;
-                    string finalPath = null;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    CurrentStep = GeneratingStep.SavingFile;
+                    string finalPath = SaveFinalTestFile(correction.Code, targetScript, targetContext, destinationFolder, out string finalCode);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    UpdateTestDatabase(targetScript, targetContext, finalCode, finalPath);
 
-                    if (saveAndRegister)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        CurrentStep = GeneratingStep.SavingFile;
-
-                        finalPath = SaveFinalTestFile(correction.Code, targetScript, targetContext, destinationFolder, out finalCode);
-                        GeneratedTestCode = finalCode;
-
-                        cancellationToken.ThrowIfCancellationRequested();
-                        UpdateTestDatabase(targetScript, targetContext, GeneratedTestCode, finalPath);
-                    }
-                    else
-                    {
-                        GeneratedTestCode = finalCode;
-                    }
-
+                    GeneratedTestCode = finalCode;
                     stopwatch.Stop();
 
-                    if (saveAndRegister)
-                    {
-                        AppendCsvReport(targetScript.name, reportMethodName, testTypeName, finalPath, totalCorrections, attempts, stopwatch.ElapsedMilliseconds, "SUCESS");
-                    }
-
-                    return new TestGenerationResult
+                    var successResult = new TestGenerationResult
                     {
                         Success = true,
                         GeneratedCode = finalCode,
@@ -457,12 +383,15 @@ namespace LaundryNDishes.Core
                         Corrections = totalCorrections,
                         ElapsedMs = stopwatch.ElapsedMilliseconds
                     };
-                }
-                catch (Exception ex)
-                {
-                    if (ex is OperationCanceledException || cancellationToken.IsCancellationRequested)
-                        throw;
 
+                    Reporter?.FlushAttempt(succeeded: true);
+                    Reporter?.RecordCsvRow(targetContext, successResult);
+
+                    return successResult;
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException) && !cancellationToken.IsCancellationRequested)
+                {
+                    Reporter?.FlushAttempt(succeeded: false);
                     lastErrorMessage = ex.Message;
                     Log($"Erro na geração de {label} (tentativa {i + 1}/{_config.MaxAttempts}): {ex.Message}");
                 }
@@ -471,13 +400,7 @@ namespace LaundryNDishes.Core
             stopwatch.Stop();
             Log($"Nao gerou {label} com todas as {_config.MaxAttempts} tentativas");
 
-            if (saveAndRegister)
-            {
-                UpdateTestDatabase(targetScript, targetContext, null, null);
-                AppendCsvReport(targetScript.name, reportMethodName, testTypeName, "-", totalCorrections, attempts, stopwatch.ElapsedMilliseconds, "FAILURE");
-            }
-
-            return new TestGenerationResult
+            var failureResult = new TestGenerationResult
             {
                 Success = false,
                 Attempts = attempts,
@@ -485,35 +408,30 @@ namespace LaundryNDishes.Core
                 ElapsedMs = stopwatch.ElapsedMilliseconds,
                 ErrorMessage = lastErrorMessage
             };
+
+            UpdateTestDatabase(targetScript, targetContext, null, null);
+            Reporter?.RecordCsvRow(targetContext, failureResult);
+
+            return failureResult;
         }
 
-        private async Task<List<TestCaseData>> ResolveTestCasesAsync(
-            MonoScript targetScript,
-            PromptContextData context,
-            CancellationToken cancellationToken)
+        private async Task<List<TestCaseData>> ResolveTestCasesAsync(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken)
         {
-            if (!_config.EnableTestCase)
-                return new List<TestCaseData> { null };
+            if (!_config.EnableTestCase) return new List<TestCaseData> { null };
 
             try
             {
                 List<TestCaseData> cases = await GetTestCasesAsync(targetScript, context, null, cancellationToken);
-                if (cases == null || cases.Count == 0)
-                {
-                    Log("Nenhum test case retornado; seguindo com geração padrão (sem test case específico).");
-                    return new List<TestCaseData> { null };
-                }
+                if (cases != null && cases.Count > 0) return cases;
 
-                return cases;
+                Log("Nenhum test case retornado; seguindo com geração padrão (sem test case específico).");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!(ex is OperationCanceledException) && !cancellationToken.IsCancellationRequested)
             {
-                if (ex is OperationCanceledException || cancellationToken.IsCancellationRequested)
-                    throw;
-
                 Log($"Falha ao gerar test cases ({ex.Message}). Fazendo fallback para geração padrão.");
-                return new List<TestCaseData> { null };
             }
+
+            return new List<TestCaseData> { null };
         }
 
         private string ReadFullClassSource(MonoScript targetScript, string fallbackSource)
@@ -522,34 +440,14 @@ namespace LaundryNDishes.Core
             if (!string.IsNullOrEmpty(scriptPath) && File.Exists(scriptPath))
                 return File.ReadAllText(scriptPath, Encoding.UTF8);
 
-            if (targetScript != null && !string.IsNullOrEmpty(targetScript.text))
-                return targetScript.text;
-
-            return fallbackSource;
+            return !string.IsNullOrEmpty(targetScript?.text) ? targetScript.text : fallbackSource;
         }
 
-        private string GetDestinationFolder(bool isPureCSharp)
-        {
-            return isPureCSharp
-                ? _config.EditorTestScriptsFolder
-                : _config.PlayTestDestinationFolder;
-        }
+        private string GetDestinationFolder(bool isPureCSharp) =>
+            isPureCSharp ? _config.EditorTestScriptsFolder : _config.PlayTestDestinationFolder;
 
-        private void AppendCsvReport(string className, string methodName, string testType, string filePath, int corrections, int attempts, long elapsedMs, string status)
-        {
-            if (string.IsNullOrEmpty(_config.CsvReportPath)) return;
-
-            string csvLine = $"{className},{methodName},{testType},{filePath},{corrections},{attempts},{elapsedMs},{status}\n";
-            File.AppendAllText(_config.CsvReportPath, csvLine);
-        }
-
-        private bool DoesTestExist(MonoScript targetScript, PromptContextData context)
-        {
-            var db = TestDatabase.Instance;
-            if (db == null) return false;
-
-            return db.HasTest(targetScript, context, matchAnyTestCaseWhenNull: true);
-        }
+        private bool DoesTestExist(MonoScript targetScript, PromptContextData context) =>
+            TestDatabase.Instance != null && TestDatabase.Instance.HasTest(targetScript, context, matchAnyTestCaseWhenNull: true);
 
         private void UpdateTestDatabase(MonoScript targetScript, PromptContextData context, string generatedCode, string finalPath)
         {
@@ -574,11 +472,9 @@ namespace LaundryNDishes.Core
             Log($"Atualizando entrada no banco para o arquivo '{finalPath}'.");
             EditorApplication.delayCall += () =>
             {
-                if (db != null)
-                {
-                    EditorUtility.SetDirty(db);
-                    AssetDatabase.SaveAssets();
-                }
+                if (db == null) return;
+                EditorUtility.SetDirty(db);
+                AssetDatabase.SaveAssets();
             };
         }
 
@@ -592,32 +488,23 @@ namespace LaundryNDishes.Core
             if (string.IsNullOrEmpty(destinationFolder))
                 throw new Exception("ERRO: A pasta de destino não foi configurada nos Project Settings!");
 
-            if (!Directory.Exists(destinationFolder))
-                Directory.CreateDirectory(destinationFolder);
+            Directory.CreateDirectory(destinationFolder);
 
-            string sanitizedScriptName = SanitizeFileName(targetScript.name);
-            string sanitizedMethod = SanitizeFileName(context.TargetMethod.Split('(')[0].Trim());
-            string tcSuffix = context.CurrentTestCase != null && !string.IsNullOrWhiteSpace(context.CurrentTestCase.id)
+            string tcSuffix = !string.IsNullOrWhiteSpace(context.CurrentTestCase?.id)
                 ? $"_{SanitizeFileName(context.CurrentTestCase.id)}"
-                : "";
-            string baseFileName = $"{sanitizedScriptName}_{sanitizedMethod}{tcSuffix}_Test".Replace(" ", "");
-            string desiredPath = Path.Combine(destinationFolder, $"{baseFileName}.cs").Replace("\\", "/");
+                : string.Empty;
+            string baseFileName = $"{SanitizeFileName(targetScript.name)}_{SanitizeFileName(context.TargetMethod.Split('(')[0])}{tcSuffix}_Test";
+            string finalClassName = baseFileName;
+            string uniquePath = Path.Combine(destinationFolder, $"{finalClassName}.cs").Replace("\\", "/");
 
-            string uniquePath = AssetDatabase.GenerateUniqueAssetPath(desiredPath);
-            string finalClassName = Path.GetFileNameWithoutExtension(uniquePath).Replace(" ", "");
-            uniquePath = Path.Combine(destinationFolder, $"{finalClassName}.cs").Replace("\\", "/");
-
-            int counter = 1;
-            string baseClassName = finalClassName;
-            while (File.Exists(uniquePath))
+            for (int counter = 1; File.Exists(uniquePath); counter++)
             {
-                finalClassName = $"{baseClassName}_{counter++}";
+                finalClassName = $"{baseFileName}_{counter}";
                 uniquePath = Path.Combine(destinationFolder, $"{finalClassName}.cs").Replace("\\", "/");
             }
 
             updatedCode = _postProcessor.PrepareFinalCode(rawCode, finalClassName, context.IsPureCSharp);
             File.WriteAllText(uniquePath, updatedCode, Encoding.UTF8);
-
             //AssetDatabase.ImportAsset(uniquePath, ImportAssetOptions.ForceUpdate);
 
             Log($"Arquivo de teste final isolado e salvo em: {uniquePath}");
@@ -627,12 +514,9 @@ namespace LaundryNDishes.Core
         private static string SanitizeFileName(string value)
         {
             if (string.IsNullOrEmpty(value)) return string.Empty;
-
             string result = value.Replace(" ", "");
             foreach (char c in Path.GetInvalidFileNameChars())
-            {
                 result = result.Replace(c, '_');
-            }
             return result;
         }
 
