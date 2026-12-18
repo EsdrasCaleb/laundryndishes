@@ -14,6 +14,7 @@ namespace LaundryNDishes.Core
         private readonly LnDConfig _config;
         private readonly PromptBuilder _promptBuilder;
         private readonly Action<string> _log;
+        public int LastEnhancementsApplied = -1;
 
         public TestEnhancer(
             ILLMService llmService,
@@ -33,6 +34,7 @@ namespace LaundryNDishes.Core
             CancellationToken cancellationToken = default)
         {
             int maxLoops = _config.MaxLoopOfTestEnhancement;
+            LastEnhancementsApplied = 0;
             if (maxLoops <= 0 || string.IsNullOrWhiteSpace(initialCode))
             {
                 return initialCode;
@@ -47,6 +49,7 @@ namespace LaundryNDishes.Core
                 _log?.Invoke($"[Melhoria {loop + 1}/{maxLoops}] Avaliando suíte de testes...");
 
                 workingContext.Code = currentCode;
+                LastEnhancementsApplied++;
                 // Evaluation = revisão (retorna JSON com status + refinements)
                 Prompt evaluationPrompt = _promptBuilder.BuildEvaluationPrompt(workingContext);
                 var evaluationRequest = new LLMRequestData(evaluationPrompt, _config, _config.CorrectionTemperature);

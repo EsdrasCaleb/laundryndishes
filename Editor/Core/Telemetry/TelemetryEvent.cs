@@ -6,9 +6,10 @@ namespace LaundryNDishes.Core
     {
         Pending,
         Sent,
-        DoNotSend 
+        DoNotSend
     }
-    [System.Serializable]
+
+    [Serializable]
     public class TelemetryEvent
     {
         public string id;
@@ -16,8 +17,21 @@ namespace LaundryNDishes.Core
         public string unityVersion;
         public string pluginVersion;
         public string action;
-        public string mode;
-        public string taget;
+        public string status;
+        public string server;
+        public string model;
+        public string testId;
+        public string sutMethodId;
+        public string sceneRelation;
+        public string prefabRelation;
+        public string objectIdRelation;
+        public int contextDepth;
+        public bool intentionUsed;
+        public string testCaseId;
+        public int improvementsCount;
+        public int correctionsCount;
+        public bool isPureCSharp;
+        public string details;
         public long timestamp;
 
         public TelemetryState state;

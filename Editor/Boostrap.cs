@@ -19,15 +19,9 @@ namespace LaundryNDishes
         {
             // Se o consentimento ou a configuração inicial não foi mostrada, abre o Wizard
             
-            if (!LnDConfig.instance.BoostrapWizardShown)
-            {
-                EditorApplication.delayCall += () =>
-                {
-                    LnDSetupWizard.ShowWindow();
-                };
-            }
+           
             
-            /*
+            
             if (!LnDConfig.instance.TermsShown)
             {
                 EditorApplication.delayCall += () =>
@@ -35,7 +29,14 @@ namespace LaundryNDishes
                     LnDTermsWindow.ShowWindow();
                 };
             }
-            */
+            else if (!LnDConfig.instance.BoostrapWizardShown)
+            {
+                EditorApplication.delayCall += () =>
+                {
+                    LnDSetupWizard.ShowWindow();
+                };
+            }
+            
  
         }
     }

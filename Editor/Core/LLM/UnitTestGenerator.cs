@@ -5,7 +5,6 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using LaundryNDishes.Telemetry;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -338,7 +337,9 @@ namespace LaundryNDishes.Core
             int attempts = 0, totalCorrections = 0;
             string lastErrorMessage = null;
 
-            for (int i = 0; i < _config.MaxAttempts; i++)
+            int maxAttempts = Math.Max(1, _config.MaxAttempts);
+
+            for (int i = 0; i < maxAttempts; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 attempts = i;
@@ -386,6 +387,13 @@ namespace LaundryNDishes.Core
 
                     Reporter?.FlushAttempt(succeeded: true);
                     Reporter?.RecordCsvRow(targetContext, successResult);
+                    TelemetryQueue.EnqueueGeneration(
+                        targetContext,
+                        status: "SUCCESS",
+                        correctionsCount: totalCorrections,
+                        improvementsCount: Enhancer?.LastEnhancementsApplied ?? 0,
+                        testId: finalPath
+                    );
 
                     return successResult;
                 }
@@ -410,6 +418,15 @@ namespace LaundryNDishes.Core
             };
 
             UpdateTestDatabase(targetScript, targetContext, null, null);
+            Reporter?.RecordCsvRow(targetContext, failureResult);
+            TelemetryQueue.EnqueueGeneration(
+                targetContext,
+                status: "FAILURE",
+                correctionsCount: totalCorrections,
+                improvementsCount: Enhancer?.LastEnhancementsApplied ?? 0,
+                testId: string.Empty,
+                details: lastErrorMessage
+            );
             Reporter?.RecordCsvRow(targetContext, failureResult);
 
             return failureResult;

@@ -117,6 +117,19 @@ namespace LaundryNDishes.Core
                         Status = mappedStatus,
                         hasPassedBefore = mappedStatus == SingleTestStatus.Passed
                     });
+                    
+                    TelemetryQueue.Enqueue(new TelemetryEvent
+                    {
+                        action = "TestExecuted",
+                        status = mappedStatus.ToString().ToUpperInvariant(),
+                        testId = testData.GeneratedTestScript.name,
+                        sutMethodId = testData.TargetScript.name,
+                        sceneRelation = testData.relatedScene ? AssetDatabase.GetAssetPath(testData.relatedScene) : string.Empty,
+                        prefabRelation = testData.relatedPrefab ? AssetDatabase.GetAssetPath(testData.relatedPrefab) : string.Empty,
+                        objectIdRelation = testData.relatedObject is { ObjectName: var objName } ? (objName ?? string.Empty) : string.Empty,
+                        isPureCSharp = testData.IsEditMode,
+                        details = node.Test.FullName
+                    });
                 }
                 else
                 {

@@ -6,7 +6,7 @@ using System.Text;
 using LaundryNDishes.Core;
 using UnityEngine;
 
-namespace LaundryNDishes.Telemetry
+namespace LaundryNDishes.Core
 {
     public class BenchmarkReporter
     {

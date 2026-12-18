@@ -11,53 +11,69 @@ namespace LaundryNDishes.UI
 {
     public class LnDSetupWizard : EditorWindow
     {
-        private enum SetupStep { FoldersAssemblies, DatabaseConfig, ModelConfig, Complete }
+        private enum SetupStep
+        {
+            FoldersAssemblies,
+            DatabaseConfig,
+            ModelConfig,
+            GenerationConfig,
+            Complete
+        }
+
         private SetupStep currentStep = SetupStep.FoldersAssemblies;
+        private Vector2 _scrollPosition;
 
-        private LnDDownloader lndDownloader;
-
-        private const string MistralApiKeyUrl = "https://console.mistral.ai/?profile_dialog=api-keys";
+        private const string FreeAiApiKeyUrl = "https://www.freeai.com/settings/api";
+        private const string DefaultServerUrl = "https://www.freeai.com/api/v1/chat/completions";
+        private const string DefaultModel = "auto/coding:free";
 
         //[MenuItem("Window/Laundry & Dishes/Setup Wizard", true)]
         public static void ShowWindow()
         {
             var window = GetWindow<LnDSetupWizard>(true, "Laundry & Dishes - Setup Wizard", true);
-            window.minSize = new Vector2(500, 480);
-            window.maxSize = new Vector2(700, 750);
+            window.minSize = new Vector2(560, 520);
+            window.maxSize = new Vector2(720, 780);
             window.Show();
         }
-        
 
         private void OnEnable()
         {
             currentStep = SetupStep.FoldersAssemblies;
 
-            lndDownloader = new LnDDownloader();
-            lndDownloader.OnProgressUpdated += Repaint;
-        }
-
-        private void OnDisable()
-        {
-            if (lndDownloader != null)
-            {
-                lndDownloader.OnProgressUpdated -= Repaint;
-            }
+            var config = LnDConfig.instance;
+            if (string.IsNullOrWhiteSpace(config.LlmServerUrl))
+                config.LlmServerUrl = DefaultServerUrl;
+            if (string.IsNullOrWhiteSpace(config.LlmModel))
+                config.LlmModel = DefaultModel;
         }
 
         private void OnGUI()
         {
+            var config = LnDConfig.instance;
+
             DrawHeaderTabs();
-            EditorGUILayout.Space(15);
+            EditorGUILayout.Space(12);
+
+            EditorGUI.BeginChangeCheck();
+            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
 
             switch (currentStep)
             {
                 case SetupStep.FoldersAssemblies: DrawFoldersAssembliesStep(); break;
                 case SetupStep.DatabaseConfig: DrawDatabaseStep(); break;
                 case SetupStep.ModelConfig: DrawModelConfigStep(); break;
+                case SetupStep.GenerationConfig: DrawGenerationConfigStep(); break;
                 case SetupStep.Complete: DrawCompleteStep(); break;
             }
 
-            EditorGUILayout.Space(20);
+            EditorGUILayout.EndScrollView();
+
+            if (EditorGUI.EndChangeCheck())
+            {
+                config.Save();
+            }
+
+            EditorGUILayout.Space(10);
             DrawFooter();
         }
 
@@ -69,24 +85,31 @@ namespace LaundryNDishes.UI
             GUILayout.Label("Laundry & Dishes — Setup Configuration", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
 
-            string[] tabNames = { "1. Architecture", "2. Database", "3. Model Config", "4. Complete" };
-            
+            string[] tabNames =
+            {
+                "1. Architecture",
+                "2. Database",
+                "3. Model Config",
+                "4. Generation",
+                "5. Complete"
+            };
+
             EditorGUILayout.BeginHorizontal();
             for (int i = 0; i < tabNames.Length; i++)
             {
                 bool isCurrent = ((int)currentStep == i);
-                
+
                 Color originalColor = GUI.backgroundColor;
-                if (isCurrent) 
+                if (isCurrent)
                 {
-                    GUI.backgroundColor = new Color(0.35f, 0.55f, 0.8f); 
+                    GUI.backgroundColor = new Color(0.35f, 0.55f, 0.8f);
                 }
-                
+
                 if (GUILayout.Button(tabNames[i], GUILayout.Height(28)))
                 {
                     currentStep = (SetupStep)i;
                 }
-                
+
                 GUI.backgroundColor = originalColor;
             }
             EditorGUILayout.EndHorizontal();
@@ -99,15 +122,15 @@ namespace LaundryNDishes.UI
 
             EditorGUILayout.LabelField("Test Architecture Setup", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("Advanced Mode: Link your project's specific tracking assemblies.", MessageType.Info);
-            
+
             config.MainProjectAssembly = EditorGUILayout.ObjectField("Project Assembly (Runtime)", config.MainProjectAssembly, typeof(AssemblyDefinitionAsset), false) as AssemblyDefinitionAsset;
             config.PlayModeTestAssembly = EditorGUILayout.ObjectField("Play Mode Tests Assembly", config.PlayModeTestAssembly, typeof(AssemblyDefinitionAsset), false) as AssemblyDefinitionAsset;
             config.EditorTestAssembly = EditorGUILayout.ObjectField("Editor Tests Assembly", config.EditorTestAssembly, typeof(AssemblyDefinitionAsset), false) as AssemblyDefinitionAsset;
 
             EditorGUILayout.Space(10);
-            
+
             bool assembliesFilled = (config.PlayModeTestAssembly != null && config.EditorTestAssembly != null && config.MainProjectAssembly != null);
-            
+
             EditorGUI.BeginDisabledGroup(assembliesFilled);
             if (GUILayout.Button("Auto-Detect or Create Test Assemblies", GUILayout.Height(25)))
             {
@@ -125,7 +148,7 @@ namespace LaundryNDishes.UI
 
             var currentDb = config.ActiveDatabase;
             var selectedDb = EditorGUILayout.ObjectField("Active Database Target", currentDb, typeof(TestDatabase), false) as TestDatabase;
-            
+
             if (selectedDb != currentDb)
             {
                 config.SetActiveDatabase(selectedDb);
@@ -151,11 +174,11 @@ namespace LaundryNDishes.UI
                 }
             }
         }
-        
+
         private void AssociateAvailableDatabase(LnDConfig config)
         {
             string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
-                            
+
             if (!string.IsNullOrEmpty(guid))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
@@ -169,27 +192,39 @@ namespace LaundryNDishes.UI
             var config = LnDConfig.instance;
             EditorGUILayout.LabelField("AI Model / LLM Provider Configuration", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
-            
+
             config.ProviderType = LLMProviderType.OpenAIRestServer;
 
-            EditorGUILayout.HelpBox("Powered by Codestral: Mistral AI's flagship model tailored explicitly for code tasks. Local model execution is disabled in standard setup to prevent hardware strain.", MessageType.Info);
-            
+            EditorGUILayout.HelpBox("Powered by FreeAI (auto/coding:free). Create your free API token on FreeAI and paste it below. Local model execution is disabled in standard setup to prevent hardware strain.", MessageType.Info);
+
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("🔑 Authentication Setup Steps:", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("1. Access your Mistral AI Console.\n" +
-                                       "2. Create a new API Key in the API Keys dialog.\n" +
-                                       "3. Copy the key and paste it into the field below.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(
+                "1. Open your FreeAI API settings page.\n" +
+                "2. Create a new API token.\n" +
+                "3. Copy the token and paste it into the field below.",
+                EditorStyles.wordWrappedLabel);
             EditorGUILayout.Space(5);
-            if (GUILayout.Button("🔑 Get Mistral API Key", GUILayout.Width(200))) 
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("🔑 Create FreeAI Token", GUILayout.Width(190)))
             {
-                Help.BrowseURL(MistralApiKeyUrl);
+                Help.BrowseURL(FreeAiApiKeyUrl);
             }
+            if (GUILayout.Button("Use FreeAI Defaults", GUILayout.Width(150)))
+            {
+                config.LlmServerUrl = DefaultServerUrl;
+                config.LlmModel = DefaultModel;
+                config.Save();
+                GUI.FocusControl(null);
+            }
+            EditorGUILayout.EndHorizontal();
             EditorGUILayout.EndVertical();
-            
+
             EditorGUILayout.Space(10);
-            config.LlmApiKey = EditorGUILayout.TextField("API Key (Mistral Key)", config.LlmApiKey);
-            config.LlmServerUrl = EditorGUILayout.TextField("Endpoint URL", "https://api.mistral.ai/v1/chat/completions");
-            config.LlmModel = EditorGUILayout.TextField("Model Identifier", "codestral-latest");
+            config.LlmApiKey = EditorGUILayout.TextField("API Token (FreeAI)", config.LlmApiKey);
+            config.LlmServerUrl = EditorGUILayout.TextField("Endpoint URL", config.LlmServerUrl);
+            config.LlmModel = EditorGUILayout.TextField("Model Identifier", config.LlmModel);
 
             EditorGUILayout.Space(10);
             EditorGUILayout.LabelField("Hyperparameters", EditorStyles.boldLabel);
@@ -197,18 +232,126 @@ namespace LaundryNDishes.UI
             config.MaxTokens = EditorGUILayout.IntField("Max Generation Tokens", config.MaxTokens);
         }
 
+        private void DrawGenerationConfigStep()
+        {
+            var config = LnDConfig.instance;
+
+            EditorGUILayout.LabelField("Test Generation Strategy", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Choose a quick preset or customize how tests are generated, refined, and validated.", MessageType.Info);
+
+            // --- QUICK PRESETS MENU ---
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("Quick Presets", EditorStyles.boldLabel);
+            EditorGUILayout.Space(4);
+
+            EditorGUILayout.BeginHorizontal();
+
+            Color originalColor = GUI.backgroundColor;
+
+            GUI.backgroundColor = new Color(0.35f, 0.72f, 0.45f);
+            if (GUILayout.Button(
+                new GUIContent(
+                    "🎯 Prioritize Quality",
+                    "Enhancements: 3 | Corrections: 5 | Full Retries (Attempts): 5 | Enhanced Context: 3 | Intention & Test Cases: ON"),
+                GUILayout.Height(34)))
+            {
+                ApplyQualityPreset(config);
+            }
+
+            GUI.backgroundColor = new Color(0.95f, 0.7f, 0.25f);
+            if (GUILayout.Button(
+                new GUIContent(
+                    "⚡ Prioritize Speed",
+                    "Enhancements: 0 | Corrections: 3 | Full Retries: 0 (1 attempt) | Enhanced Context: 0 | Intention & Test Cases: OFF"),
+                GUILayout.Height(34)))
+            {
+                ApplySpeedPreset(config);
+            }
+
+            GUI.backgroundColor = originalColor;
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(4);
+            EditorGUILayout.LabelField(
+                "• Quality: 3 enhancements, 5 corrections, 5 attempts, context depth 3, all stages enabled.\n" +
+                "• Speed: disables intention, test cases, enhancements and enhanced context; 3 corrections, 0 full retries (1 attempt).",
+                EditorStyles.miniLabel);
+            EditorGUILayout.EndVertical();
+
+            EditorGUILayout.Space(10);
+
+            // --- DETAILED GENERATION OPTIONS ---
+            EditorGUILayout.LabelField("Pipeline Stages", EditorStyles.boldLabel);
+            config.EnableIntentionPrompt = EditorGUILayout.Toggle("Enable Intention Prompt", config.EnableIntentionPrompt);
+            config.EnableTestCase = EditorGUILayout.Toggle("Enable Test Case Generation", config.EnableTestCase);
+
+            EditorGUILayout.Space(8);
+            EditorGUILayout.LabelField("Quality, Context & Correction Limits", EditorStyles.boldLabel);
+            config.MaxLoopOfTestEnhancement = Mathf.Max(0, EditorGUILayout.IntField("Test Enhancement Loops (0 = off)", config.MaxLoopOfTestEnhancement));
+            config.MaxDepthOfEnhancedContext = Mathf.Max(0, EditorGUILayout.IntField("Enhanced Context Depth (0 = off)", config.MaxDepthOfEnhancedContext));
+            config.MaxCorrections = Mathf.Max(0, EditorGUILayout.IntField("Corrections (Per Attempt)", config.MaxCorrections));
+            config.MaxAttempts = Mathf.Max(1, EditorGUILayout.IntField(
+                new GUIContent("Full Attempts (1 = no full retries)", "Total generation attempts per test. Must be at least 1."),
+                config.MaxAttempts));
+
+            EditorGUILayout.Space(8);
+            EditorGUILayout.LabelField("Execution & Cleanup", EditorStyles.boldLabel);
+            config.TestAfterGeneration = EditorGUILayout.Toggle("Test After Generation", config.TestAfterGeneration);
+
+            EditorGUI.BeginDisabledGroup(!config.TestAfterGeneration);
+            config.DeleteTestsThatFailInFirstExecution = EditorGUILayout.Toggle(
+                "Delete Tests Failing First Execution",
+                config.DeleteTestsThatFailInFirstExecution);
+            EditorGUI.EndDisabledGroup();
+
+            config.DefaultTearDown = EditorGUILayout.Toggle("Force Default TearDown", config.DefaultTearDown);
+        }
+
+        private void ApplyQualityPreset(LnDConfig config)
+        {
+            config.EnableIntentionPrompt = true;
+            config.EnableTestCase = true;
+            config.MaxLoopOfTestEnhancement = 3;
+            config.MaxCorrections = 5;
+            config.MaxAttempts = 5;
+            config.MaxDepthOfEnhancedContext = 3;
+            config.Save();
+            GUI.FocusControl(null);
+        }
+
+        private void ApplySpeedPreset(LnDConfig config)
+        {
+            config.EnableIntentionPrompt = false;
+            config.EnableTestCase = false;
+            config.MaxLoopOfTestEnhancement = 0;
+            config.MaxDepthOfEnhancedContext = 0;
+            config.MaxCorrections = 3;
+            config.MaxAttempts = 1; // 1 tentativa inicial = 0 full retries (evita pular a geração)
+            config.TestAfterGeneration = false;
+            config.DeleteTestsThatFailInFirstExecution = false;
+            config.Save();
+            GUI.FocusControl(null);
+        }
+
         private void DrawCompleteStep()
         {
+            var config = LnDConfig.instance;
             EditorGUILayout.LabelField("🎉 Complete Checkout & Summary", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("Everything is ready! Review your environment configurations below.", MessageType.Info);
-            
+
             EditorGUILayout.Space(15);
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Environment Summary Overview:", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
-            EditorGUILayout.LabelField($"• Provider Engine: {LnDConfig.instance.ProviderType} (Mistral AI)");
-            EditorGUILayout.LabelField($"• Model Target: {LnDConfig.instance.LlmModel}");
-            EditorGUILayout.LabelField($"• Tracking Database: {(LnDConfig.instance.ActiveDatabase != null ? LnDConfig.instance.ActiveDatabase.name : "Unassigned")}");
+            EditorGUILayout.LabelField($"• Provider Engine: {config.ProviderType} (FreeAI)");
+            EditorGUILayout.LabelField($"• Endpoint URL: {config.LlmServerUrl}");
+            EditorGUILayout.LabelField($"• Model Target: {config.LlmModel}");
+            EditorGUILayout.LabelField($"• Tracking Database: {(config.ActiveDatabase != null ? config.ActiveDatabase.name : "Unassigned")}");
+            EditorGUILayout.Space(6);
+            EditorGUILayout.LabelField("Generation Strategy:", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField($"• Intention Prompt: {(config.EnableIntentionPrompt ? "Enabled" : "Disabled")} | Test Cases: {(config.EnableTestCase ? "Enabled" : "Disabled")}");
+            EditorGUILayout.LabelField($"• Enhancements: {config.MaxLoopOfTestEnhancement} | Enhanced Context Depth: {config.MaxDepthOfEnhancedContext}");
+            EditorGUILayout.LabelField($"• Corrections: {config.MaxCorrections} | Full Attempts: {config.MaxAttempts}");
             EditorGUILayout.EndVertical();
         }
 
@@ -242,11 +385,11 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                if (GUILayout.Button("⚡ Quick Setup (Mistral AI)", GUILayout.Height(35)))
+                if (GUILayout.Button("⚡ Quick Setup (FreeAI)", GUILayout.Height(30)))
                 {
                     ExecuteQuickSetup();
                 }
-                
+
                 if (GUILayout.Button("Next", GUILayout.Width(130), GUILayout.Height(30)))
                 {
                     currentStep++;
@@ -265,7 +408,7 @@ namespace LaundryNDishes.UI
             var config = LnDConfig.instance;
 
             AutoCreateMissingAssemblies(config);
-            
+
             string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
             if (string.IsNullOrEmpty(guid))
             {
@@ -277,11 +420,11 @@ namespace LaundryNDishes.UI
             }
 
             config.ProviderType = LLMProviderType.OpenAIRestServer;
-            config.LlmServerUrl = "https://api.mistral.ai/v1/chat/completions";
-            config.LlmModel = "codestral-latest";
+            config.LlmServerUrl = DefaultServerUrl;
+            config.LlmModel = DefaultModel;
             config.Save();
 
-            Help.BrowseURL(MistralApiKeyUrl);
+            Help.BrowseURL(FreeAiApiKeyUrl);
 
             currentStep = SetupStep.ModelConfig;
         }
@@ -294,25 +437,22 @@ namespace LaundryNDishes.UI
             var newDb = ScriptableObject.CreateInstance<TestDatabase>();
             AssetDatabase.CreateAsset(newDb, path);
             AssetDatabase.SaveAssets();
-            
+
             config.SetActiveDatabase(newDb);
             config.Save();
             Repaint();
             AssociateAvailableDatabase(config);
         }
-        
+
         private void AutoCreateMissingAssemblies(LnDConfig config)
         {
-            // 1. Procura e atribui assemblies existentes dentro da pasta Assets
             FindAndAssignExistingAssemblies(config);
 
-            // 2. Procura assembly runtime de projeto dentro da pasta Assets
             if (config.MainProjectAssembly == null)
             {
                 config.MainProjectAssembly = FindMainProjectAssembly(config);
             }
 
-            // 3. Se foram detectados assemblies de teste em Assets/, pergunta se deseja recriar ou manter
             bool hasTestAssemblies = (config.PlayModeTestAssembly != null || config.EditorTestAssembly != null);
             if (hasTestAssemblies)
             {
@@ -324,7 +464,6 @@ namespace LaundryNDishes.UI
                     "Keep & Fill Missing"
                 );
 
-                // Se escolher recriar, limpamos a seleção para forçar a geração de novos
                 if (recreateAll)
                 {
                     config.PlayModeTestAssembly = null;
@@ -332,12 +471,11 @@ namespace LaundryNDishes.UI
                 }
             }
 
-            // 4. Se não há assembly do projeto, cria um (agora referenciando TUDO, incluindo Packages)
             if (config.MainProjectAssembly == null)
             {
                 string mainAsmName = CreateUniqueGameAssembly(config);
                 AssetDatabase.Refresh();
-                
+
                 string[] guids = AssetDatabase.FindAssets($"{mainAsmName} t:AssemblyDefinitionAsset", new[] { "Assets" });
                 if (guids.Length > 0)
                 {
@@ -351,7 +489,6 @@ namespace LaundryNDishes.UI
             string playPath = string.IsNullOrEmpty(config.PlayTestDestinationFolder) ? "Assets/LnDTests" : config.PlayTestDestinationFolder;
             string editPath = string.IsNullOrEmpty(config.EditorTestScriptsFolder) ? playPath + "/Editor" : config.EditorTestScriptsFolder;
 
-            // 5. Cria apenas os assemblies de teste que AINDA faltarem
             if (config.PlayModeTestAssembly == null)
             {
                 if (!Directory.Exists(playPath)) Directory.CreateDirectory(playPath);
@@ -359,7 +496,6 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                // Se já existia, garante que ele passe a referenciar o GameAssembly criado/definido
                 EnsureReferenceInAsmdef(config.PlayModeTestAssembly, mainAsmNameResolved);
             }
 
@@ -370,16 +506,14 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                // Se já existia, garante que ele passe a referenciar o GameAssembly criado/definido
                 EnsureReferenceInAsmdef(config.EditorTestAssembly, mainAsmNameResolved);
             }
 
             AssetDatabase.Refresh();
-            
+
             FindAndAssignExistingAssemblies(config);
             config.Save();
         }
-        
 
         private string CreateUniqueGameAssembly(LnDConfig config, string baseAsmName = "GameMain")
         {
@@ -398,7 +532,6 @@ namespace LaundryNDishes.UI
 
                 string content = File.ReadAllText(fullPath);
 
-                // Lê a propriedade "name" real de dentro do JSON
                 string actualAsmName = null;
                 try
                 {
@@ -410,7 +543,6 @@ namespace LaundryNDishes.UI
                 }
                 catch { }
 
-                // Fallback caso falhe o parse do JSON
                 if (string.IsNullOrEmpty(actualAsmName))
                 {
                     actualAsmName = Path.GetFileNameWithoutExtension(asmPath);
@@ -420,8 +552,7 @@ namespace LaundryNDishes.UI
 
                 existingAsmNames.Add(actualAsmName);
 
-                // Filtros de exclusão (Testes e o próprio Plugin)
-                bool isTestAssembly = content.Contains("TestAssemblies") 
+                bool isTestAssembly = content.Contains("TestAssemblies")
                                       || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0
                                       || actualAsmName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
                                       || (config.PlayModeTestAssembly != null && actualAsmName.Equals(config.PlayModeTestAssembly.name, StringComparison.OrdinalIgnoreCase))
@@ -429,7 +560,6 @@ namespace LaundryNDishes.UI
 
                 bool isPluginAssembly = asmPath.IndexOf("LaundryNDishes", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                // Adiciona apenas referências únicas
                 if (!isTestAssembly && !isPluginAssembly)
                 {
                     if (addedReferences.Add(actualAsmName))
@@ -450,11 +580,10 @@ namespace LaundryNDishes.UI
                 counter++;
             }
 
-            // Impede auto-referência
             referencesList.Remove($"\"{uniqueName}\"");
 
             string gameReferencesJson = referencesList.Count > 0 ? string.Join(",\n        ", referencesList) : "";
-            
+
             string rootAsmContent = $@"{{
             ""name"": ""{uniqueName}"",
             ""references"": [
@@ -477,9 +606,8 @@ namespace LaundryNDishes.UI
             if (!File.Exists(fullPath)) return;
 
             string content = File.ReadAllText(fullPath);
-            if (content.Contains($"\"{targetAsmName}\"")) return; // Já tem a referência
+            if (content.Contains($"\"{targetAsmName}\"")) return;
 
-            // Injeta a referência no arquivo .asmdef existente
             if (content.Contains("\"references\": ["))
             {
                 content = content.Replace("\"references\": [", $"\"references\": [\n        \"{targetAsmName}\",");
@@ -499,26 +627,23 @@ namespace LaundryNDishes.UI
 
         private void FindAndAssignExistingAssemblies(LnDConfig config)
         {
-            // Busca estritamente dentro do diretório 'Assets'
             string[] guids = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Assets" });
 
             foreach (var guid in guids)
             {
                 string asmPath = AssetDatabase.GUIDToAssetPath(guid);
-                
-                // Ignora explicitamente Packages ou arquivos que não existem fisicamente em Assets/
                 if (!asmPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !File.Exists(asmPath)) continue;
 
                 var asmAsset = AssetDatabase.LoadAssetAtPath<AssemblyDefinitionAsset>(asmPath);
                 if (asmAsset == null) continue;
 
                 string content = File.ReadAllText(asmPath);
-                bool isTestAsm = content.Contains("TestAssemblies") 
+                bool isTestAsm = content.Contains("TestAssemblies")
                               || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0;
 
                 if (isTestAsm)
                 {
-                    bool isEditor = content.Contains("\"Editor\"") 
+                    bool isEditor = content.Contains("\"Editor\"")
                                  || asmPath.IndexOf("Editor", StringComparison.OrdinalIgnoreCase) >= 0;
 
                     if (isEditor && config.EditorTestAssembly == null)
@@ -546,10 +671,10 @@ namespace LaundryNDishes.UI
                 if (asmAsset == null) continue;
 
                 string content = File.ReadAllText(asmPath);
-                
-                bool isTestAsm = content.Contains("TestAssemblies") 
+
+                bool isTestAsm = content.Contains("TestAssemblies")
                               || asmPath.IndexOf("Tests", StringComparison.OrdinalIgnoreCase) >= 0;
-                              
+
                 bool isPluginAsm = asmPath.IndexOf("LaundryNDishes", StringComparison.OrdinalIgnoreCase) >= 0;
 
                 if (!isTestAsm && !isPluginAsm)
@@ -573,13 +698,11 @@ namespace LaundryNDishes.UI
                 "  \"optionalUnityReferences\": [\n    \"TestAssemblies\"\n  ]"
             };
 
-            // Adiciona restrição de plataforma exclusivamente para assemblies de Editor
             if (isEditor)
             {
                 jsonEntries.Add("  \"includePlatforms\": [\n    \"Editor\"\n  ]");
             }
 
-            // Adiciona a referência do assembly principal do jogo, caso informada
             if (!string.IsNullOrEmpty(mainAsmName))
             {
                 jsonEntries.Add($"  \"references\": [\n    \"{mainAsmName}\"\n  ]");

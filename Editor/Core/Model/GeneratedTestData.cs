@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using JetBrains.Annotations;
 using UnityEditor;
 using UnityEngine;
 
@@ -28,10 +29,10 @@ namespace LaundryNDishes.Core
         [Tooltip("Definição estruturada do Test Case (pode ser gerada pela IA ou criada manualmente).")]
         public TestCaseData testCase = new TestCaseData();
 
-        [Tooltip("Prefab asset relacionado a este teste.")]
+        [Tooltip("Prefab asset relacionado a este teste.")] [CanBeNull]
         public GameObject relatedPrefab;
 
-        [Tooltip("SceneAsset relacionado a este teste.")]
+        [Tooltip("SceneAsset relacionado a este teste.")] [CanBeNull]
         public SceneAsset relatedScene;
 
         [Tooltip("Referência persistível ao GameObject de cena relacionado a este teste.")]

@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using LaundryNDishes.Core;
 using UnityEditor;
 using UnityEngine;
 
@@ -9,7 +11,7 @@ namespace com.esdrascaleb.laundryndishes.Core
     /// para manter o TestDatabase limpo e sem referências quebradas.
     /// Works with the three-level hierarchy: ClassTestGroup → MethodTestGroup → GeneratedTestData.
     /// </summary>
-    public class DatabaseJanitor : UnityEditor.AssetModificationProcessor
+    public class DatabaseJanitor : AssetModificationProcessor
     {
         /// <summary>
         /// Este método é chamado pela Unity automaticamente ANTES de um asset ser deletado.
@@ -70,7 +72,7 @@ namespace com.esdrascaleb.laundryndishes.Core
                     var methodGroup = classGroup.Methods[mi];
                     if (methodGroup.GeneratedTests != null)
                     {
-                        int removed = methodGroup.GeneratedTests.RemoveAll(testData =>
+                        var deletedTests = methodGroup.GeneratedTests.Where(testData =>
                         {
                             string generatedPath = testData.GeneratedTestScript != null
                                 ? AssetDatabase.GetAssetPath(testData.GeneratedTestScript)
@@ -88,8 +90,33 @@ namespace com.esdrascaleb.laundryndishes.Core
                                 : null;
 
                             return string.Equals(sutPath, assetPath, StringComparison.OrdinalIgnoreCase);
-                        });
+                        }).ToList();
 
+                        foreach (var testData in deletedTests)
+                        {
+                            string testId = !string.IsNullOrEmpty(testData.GeneratedTestFilePath)
+                                ? testData.GeneratedTestFilePath
+                                : assetPath;
+
+                            string sutName = testData.TargetScript != null ? testData.TargetScript.name : classGroup.ClassName;
+                            string sutMethodId = string.IsNullOrEmpty(sutName)
+                                ? methodGroup.MethodName
+                                : $"{sutName}.{methodGroup.MethodName}";
+
+                            TelemetryQueue.Enqueue(new LaundryNDishes.Core.TelemetryEvent
+                            {
+                                action = "TestDeleted",
+                                status = "SUCCESS",
+                                testId = testId,
+                                sutMethodId = sutMethodId,
+                                sceneRelation = testData.relatedScene != null ? AssetDatabase.GetAssetPath(testData.relatedScene) : string.Empty,
+                                prefabRelation = testData.relatedPrefab != null ? AssetDatabase.GetAssetPath(testData.relatedPrefab) : string.Empty,
+                                objectIdRelation = testData.relatedObject.ObjectName,
+                                isPureCSharp = testData.IsEditMode
+                            });
+                        }
+
+                        int removed = methodGroup.GeneratedTests.RemoveAll(t => deletedTests.Contains(t));
                         generatedTestsRemoved += removed;
                     }
 

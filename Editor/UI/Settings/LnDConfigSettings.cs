@@ -14,6 +14,28 @@ namespace LaundryNDishes.UI
 
         // Controls the open/closed state of the shareable settings box
         private static bool _globalSettingsFoldout = true;
+        private static bool _isFlushingTelemetry = false;
+        private static string _telemetryFlushStatus = string.Empty;
+
+        private static async void FlushTelemetryNow()
+        {
+            _isFlushingTelemetry = true;
+            _telemetryFlushStatus = "Sending pending events...";
+            try
+            {
+                bool ok = await TelemetrySender.FlushPendingAsync();
+                _telemetryFlushStatus = ok ? "Flush completed." : "Flush failed or nothing pending.";
+            }
+            catch (Exception ex)
+            {
+                _telemetryFlushStatus = $"Flush error: {ex.Message}";
+            }
+            finally
+            {
+                _isFlushingTelemetry = false;
+                // Repaint da janela de Project Settings se aberta
+            }
+        }
 
         // Instância estática do nosso downloader de backend
         private static LlamaCppBackendDownloader _backendDownloader;
@@ -102,6 +124,21 @@ namespace LaundryNDishes.UI
                     "Telemetry data is stored locally in this file. You may inspect or delete it manually at any time.",
                     MessageType.Info
                 );
+
+                EditorGUILayout.BeginHorizontal();
+                GUI.enabled = config.TelemetryEnabled && !TelemetrySender.IsSending;
+                string flushLabel = _isFlushingTelemetry ? "Flushing..." : "Flush Telemetry Now";
+                if (GUILayout.Button(flushLabel, GUILayout.Width(150)))
+                {
+                    FlushTelemetryNow();
+                }
+                GUI.enabled = true;
+
+                if (!string.IsNullOrEmpty(_telemetryFlushStatus))
+                {
+                    EditorGUILayout.LabelField(_telemetryFlushStatus, EditorStyles.miniLabel);
+                }
+                EditorGUILayout.EndHorizontal();
                 EditorGUILayout.Space(10);
             }
 
@@ -285,8 +322,8 @@ namespace LaundryNDishes.UI
                 EditorGUILayout.LabelField("Generation Settings", EditorStyles.boldLabel);
                 config.Temperature = EditorGUILayout.Slider("Temperature", config.Temperature, 0f, 2f);
                 config.MaxTokens = EditorGUILayout.IntField("Max Tokens", config.MaxTokens);
-                config.MaxAttempts = EditorGUILayout.IntField("Max Attempts (Per Test)", config.MaxAttempts);
-                config.MaxCorrections = EditorGUILayout.IntField("Max Corrections (Per Attempt)", config.MaxCorrections);
+                config.MaxAttempts = Mathf.Max(1, EditorGUILayout.IntField("Max Attempts (Per Test)", config.MaxAttempts));
+                config.MaxCorrections = Mathf.Max(0, EditorGUILayout.IntField("Max Corrections (Per Attempt)", config.MaxCorrections));
                 config.MaxDepthOfEnhancedContext = EditorGUILayout.IntField("Max Depth of Enhanced Context (0 to disable)", config.MaxDepthOfEnhancedContext);
                 config.MaxLoopOfTestEnhancement = EditorGUILayout.IntField("Max Loop of Test Enhancement (0 to disable)", config.MaxLoopOfTestEnhancement);
 
@@ -294,6 +331,19 @@ namespace LaundryNDishes.UI
                 EditorGUILayout.LabelField("Pipeline Stages", EditorStyles.miniBoldLabel);
                 config.EnableIntentionPrompt = EditorGUILayout.Toggle("Enable Intention Prompt", config.EnableIntentionPrompt);
                 config.EnableTestCase = EditorGUILayout.Toggle("Enable Test Case", config.EnableTestCase);
+                EditorGUILayout.Space(5);
+                EditorGUILayout.LabelField("Execution & Cleanup", EditorStyles.miniBoldLabel);
+                config.TestAfterGeneration = EditorGUILayout.Toggle(
+                    new GUIContent("Test after generation", "Automatically runs generated tests via TestExecutor after creation."),
+                    config.TestAfterGeneration
+                );
+
+                GUI.enabled = config.TestAfterGeneration;
+                config.DeleteTestsThatFailInFirstExecution = EditorGUILayout.Toggle(
+                    new GUIContent("Delete tests that fail in the first execution", "Removes generated test assets if their initial execution fails."),
+                    config.DeleteTestsThatFailInFirstExecution
+                );
+                GUI.enabled = true;
 
                 EditorGUILayout.Space(5);
                 config.ShowAllLLmComm = EditorGUILayout.Toggle("Show LLM Communications", config.ShowAllLLmComm);
@@ -344,32 +394,25 @@ namespace LaundryNDishes.UI
             }
         }
 
-        private static void TelemetryEnableFlow()
+        private static async void TelemetryEnableFlow()
         {
-            var pending = TelemetryQueue.GetPending();
             var old = TelemetryQueue.GetReenableData();
+            if (old.Count == 0) return;
 
-            if (old.Count > 0)
-            {
-                bool includeOld = EditorUtility.DisplayDialog(
-                    "Telemetry Enabled",
-                    "Do you want to send previously stored anonymous telemetry data?",
-                    "Send old data",
-                    "Only future data"
-                );
+            bool includeOld = EditorUtility.DisplayDialog(
+                "Telemetry Enabled",
+                "Do you want to send previously stored anonymous telemetry data?",
+                "Send old data",
+                "Only future data"
+            );
 
-                if (includeOld)
-                {
-                    ThreadPool.QueueUserWorkItem(_ =>
-                    {
-                        TelemetrySender.SendBatch(old);
-                        TelemetryQueue.MarkAsSent(old);
-                    });
-                }
-            }
+            if (!includeOld) return;
+
+            // SendBatchAsync já bloqueia concorrência e só chama MarkAsSent após sucesso confirmado
+            await TelemetrySender.SendBatchAsync(old);
         }
 
-        private static void TelemetryDisableFlow()
+        private static async void TelemetryDisableFlow()
         {
             bool confirmDelete = EditorUtility.DisplayDialog(
                 "Telemetry Disabled",
@@ -378,27 +421,16 @@ namespace LaundryNDishes.UI
                 "You can keep it"
             );
 
-            if (!confirmDelete)
-                return;
+            if (!confirmDelete) return;
 
-            ThreadPool.QueueUserWorkItem(_ =>
+            string installationId = LnDConfig.instance.InstallationId;
+            bool success = await TelemetrySender.RequestDeleteAsync(installationId);
+
+            if (success)
             {
-                bool success = TelemetrySender.RequestDelete(LnDConfig.instance.InstallationId);
-
-                if (success)
-                {
-                    TelemetryQueue.MarkAllAsDoNotSend();
-
-                    TelemetrySender.Send(new TelemetryEvent
-                    {
-                        installationId = LnDConfig.instance.InstallationId,
-                        action = "TelemetryDeleted",
-                        unityVersion = Application.unityVersion,
-                        pluginVersion = "1.0.0",
-                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                    });
-                }
-            });
+                // Volta na main thread após o await: seguro para atualizar fila e salvar no disco
+                TelemetryQueue.MarkAllAsDoNotSend();
+            }
         }
 
         private async void TestConnection()

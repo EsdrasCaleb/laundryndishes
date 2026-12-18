@@ -48,13 +48,12 @@ namespace LaundryNDishes.Core
         [SerializeField] private int maxTokens = 2048;
         [SerializeField] private long _totalPromptTokens;
         [SerializeField] private long _totalCompletionTokens;
-        
-        // Estes campos abaixo SEMPRE ficam restritos apenas ao ProjectSettings (nunca vão para o EditorPrefs)
         [SerializeField] private AssemblyDefinitionAsset mainProjectAssembly;
         [SerializeField] private AssemblyDefinitionAsset playModeTestAssembly;
         [SerializeField] private AssemblyDefinitionAsset editorTestAssembly;
         [SerializeField] private DefaultAsset customTemplatesFolder;
-        
+        [SerializeField] private bool testAfterGeneration = false;
+        [SerializeField] private bool deleteTestsThatFailInFirstExecution = false;
         [SerializeField] private TestDatabase activeDatabase;
         [SerializeField] private int maxCorrections = 5;
         [SerializeField] private int maxAttempts = 5;
@@ -82,8 +81,17 @@ namespace LaundryNDishes.Core
         public string TokenizerPath { get => tokenizerPath; set => tokenizerPath = value; }
         public float Temperature { get => temperature; set => temperature = value; }
         public int MaxTokens { get => maxTokens; set => maxTokens = value; }
-        public int MaxCorrections { get => maxCorrections; set => maxCorrections = value; }
-        public int MaxAttempts { get => maxAttempts; set => maxAttempts = value; }
+        public int MaxAttempts
+        {
+            get => Mathf.Max(1, maxAttempts);
+            set => maxAttempts = Mathf.Max(1, value);
+        }
+
+        public int MaxCorrections
+        {
+            get => Mathf.Max(0, maxCorrections);
+            set => maxCorrections = Mathf.Max(0, value);
+        }
         public int MaxDepthOfEnhancedContext { get => maxDepthOfEnhancedContext; set => maxDepthOfEnhancedContext = value; }
         public int MaxLoopOfTestEnhancement { get => maxLoopOfTestEnhancement; set => maxLoopOfTestEnhancement = value; }
         public bool EnableIntentionPrompt { get => enableIntentionPrompt; set => enableIntentionPrompt = value; }
@@ -96,6 +104,8 @@ namespace LaundryNDishes.Core
         public long TotalCompletionTokens => _totalCompletionTokens;
         public long TotalTokens => _totalPromptTokens + _totalCompletionTokens;
         public float CorrectionTemperature { get; set; } = 0.0f;
+        public bool TestAfterGeneration { get => testAfterGeneration; set => testAfterGeneration = value; }
+        public bool DeleteTestsThatFailInFirstExecution { get => deleteTestsThatFailInFirstExecution; set => deleteTestsThatFailInFirstExecution = value; }
         /// <summary>
         /// Define qual backend nativo do Llama.cpp está carregado na máquina atual. O padrão é CPU_AVX2.
         /// </summary>
@@ -226,6 +236,8 @@ namespace LaundryNDishes.Core
             enableTestCase = EditorPrefs.GetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
             showAllLLmComm = EditorPrefs.GetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
             defaultTearDown = EditorPrefs.GetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
+            testAfterGeneration = EditorPrefs.GetBool(GlobalPrefPrefix + "TestAfterGeneration", testAfterGeneration);
+            deleteTestsThatFailInFirstExecution = EditorPrefs.GetBool(GlobalPrefPrefix + "DeleteTestsThatFailInFirstExecution", deleteTestsThatFailInFirstExecution);
         }
    
 
@@ -254,6 +266,8 @@ namespace LaundryNDishes.Core
                 EditorPrefs.SetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
+                EditorPrefs.SetBool(GlobalPrefPrefix + "TestAfterGeneration", testAfterGeneration);
+                EditorPrefs.SetBool(GlobalPrefPrefix + "DeleteTestsThatFailInFirstExecution", deleteTestsThatFailInFirstExecution);
             }
 
             EditorUtility.SetDirty(this);
@@ -298,6 +312,8 @@ namespace LaundryNDishes.Core
             public bool defaultTearDown;
             public string csvReportPath;
             public string promptRecordPath;
+            public bool testAfterGeneration;
+            public bool deleteTestsThatFailInFirstExecution;
         }
 
         /// <summary>
@@ -336,6 +352,8 @@ namespace LaundryNDishes.Core
                     enableTestCase = enableTestCase,
                     showAllLLmComm = showAllLLmComm,
                     defaultTearDown = defaultTearDown,
+                    testAfterGeneration = testAfterGeneration,
+                    deleteTestsThatFailInFirstExecution = deleteTestsThatFailInFirstExecution,
                 };
 
                 JsonUtility.FromJsonOverwrite(jsonContent, dto);
@@ -361,6 +379,8 @@ namespace LaundryNDishes.Core
                 enableTestCase = dto.enableTestCase;
                 showAllLLmComm = dto.showAllLLmComm;
                 defaultTearDown = dto.defaultTearDown;
+                testAfterGeneration = dto.testAfterGeneration;
+                deleteTestsThatFailInFirstExecution = dto.deleteTestsThatFailInFirstExecution;
 
                 Debug.Log($"[LnD Config] Configurações carregadas com sucesso de: {jsonFilePath}");
                 return true;
