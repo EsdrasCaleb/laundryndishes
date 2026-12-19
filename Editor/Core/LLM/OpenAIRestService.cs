@@ -77,7 +77,7 @@ namespace LaundryNDishes.Core
 
                 if (debug)
                 {
-                    Debug.Log($"Request: \n{jsonRequestBody}");
+                    LnDLog.Log($"[LnD] Sending LLM request for model '{requestBody.model}'.");
                 }
 
                 using (var requestMessage = new HttpRequestMessage(HttpMethod.Post, requestData.LlmServerUrl))
@@ -95,7 +95,7 @@ namespace LaundryNDishes.Core
                     {
                         if (debug)
                         {
-                            Debug.Log($"Response: \n{responseData}");
+                            LnDLog.Log($"[LnD] LLM response received with status {response.StatusCode}.");
                         }
 
                         var chatResponse = JsonUtility.FromJson<ChatResponse>(responseData);
@@ -125,22 +125,24 @@ namespace LaundryNDishes.Core
                     }
                     else
                     {
-                        Debug.LogError($"LLM request failed with status: {response.StatusCode}\nResponse: {responseData} " +
-                                       $"\nRequest: {jsonRequestBody} \n Server:{requestData.LlmServerUrl}" +
-                                       $"\nKey: {requestData.LlmApiKey}");
-                        return new LLMResponse { Success = false, ErrorMessage = $"API Error: {response.ReasonPhrase}" };
+                        string errorBody = string.IsNullOrWhiteSpace(responseData) ? "(empty body)" : responseData.Trim();
+                        if (errorBody.Length > 1000)
+                            errorBody = errorBody.Substring(0, 1000) + "...";
+
+                        LnDLog.LogError($"LLM request failed with status {(int)response.StatusCode} ({response.ReasonPhrase}). Body: {errorBody}");
+                        return new LLMResponse { Success = false, ErrorMessage = $"API Error {(int)response.StatusCode}: {response.ReasonPhrase}" };
                     }
                 }
             }
             catch (OperationCanceledException)
             {
-                Debug.LogWarning("[LnD] A requisição REST para o LLM foi cancelada pelo usuário. Conexão interrompida.");
+                LnDLog.LogWarning("[LnD] A requisição REST para o LLM foi cancelada pelo usuário. Conexão interrompida.");
                 return new LLMResponse { Success = false, ErrorMessage = "Geração cancelada pelo usuário." };
             }
             catch (Exception ex)
             {
-                Debug.LogError("Error in OpenAIRestService: " + ex.Message + " Server:" + requestData.LlmServerUrl);
-                return new LLMResponse { Success = false, ErrorMessage = ex.Message };
+                LnDLog.LogError($"Error in OpenAIRestService ({ex.GetType().Name}).");
+                return new LLMResponse { Success = false, ErrorMessage = "The LLM request failed due to a connection or response error." };
             }
         }
 
@@ -161,7 +163,7 @@ namespace LaundryNDishes.Core
                     {
                         if (debug)
                         {
-                            Debug.Log($"[LnD] Rate limit ativo: aguardando {remainingMs}ms antes da próxima requisição...");
+                            LnDLog.Log($"[LnD] Rate limit ativo: aguardando {remainingMs}ms antes da próxima requisição...");
                         }
 
                         await Task.Delay(remainingMs, cancellationToken);

@@ -20,4 +20,14 @@ REQUIRED CONTEXT ENVIRONMENT:
 TARGET METHOD: `{{ target_method }}`
 METHOD INTENTION: {{ intention }}
 
+{{ if existing_test_cases_json && existing_test_cases_json != "" }}
+EXISTING TEST CASES (ALREADY COVERED — DO NOT DUPLICATE):
+```json
+{{ existing_test_cases_json }}
+```
+
+Generate ONLY NEW, non-redundant unit test cases for `{{ target_method }}` that cover scenarios NOT already covered above. Do not reuse IDs from the existing test cases.
+If no new meaningful test cases exist, return an empty list: `{"testCases": []}`.
+{{ else }}
 Design the unit test cases for `{{ target_method }}`.
+{{ end }}

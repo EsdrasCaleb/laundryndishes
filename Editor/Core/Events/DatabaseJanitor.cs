@@ -1,155 +1,106 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using LaundryNDishes.Core;
 using UnityEditor;
 using UnityEngine;
 
-namespace com.esdrascaleb.laundryndishes.Core
+namespace LaundryNDishes.Core
 {
-    /// <summary>
-    /// Esta classe atua como um "zelador", monitorando a exclusão de assets
-    /// para manter o TestDatabase limpo e sem referências quebradas.
-    /// Works with the three-level hierarchy: ClassTestGroup → MethodTestGroup → GeneratedTestData.
-    /// </summary>
-    public class DatabaseJanitor : AssetModificationProcessor
+    public static class DatabaseJanitor
     {
-        /// <summary>
-        /// Este método é chamado pela Unity automaticamente ANTES de um asset ser deletado.
-        /// </summary>
-        private static AssetDeleteResult OnWillDeleteAsset(string assetPath, RemoveAssetOptions options)
+        public static bool SyncDeletedAssets(TestDatabase db)
         {
-            // 1. Ignora se o arquivo sendo deletado não for um script C#.
-            if (!assetPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            if (db == null) return false;
+
+            bool changed = false;
+            var missingSutGroups = (db.Classes ?? new List<ClassTestGroup>())
+                .Where(classGroup => classGroup == null ||
+                                     classGroup.TargetScript == null ||
+                                     !AssetFileExists(AssetDatabase.GetAssetPath(classGroup.TargetScript)))
+                .ToList();
+
+            if (db.RemoveClassGroups(missingSutGroups, saveChanges: false) > 0)
+                changed = true;
+
+            var deletedTests = db.GetAllGeneratedTestEntries()
+                .Where(entry => !db.TryGetTestAssetPath(entry.Test, out string testPath) || !AssetFileExists(testPath))
+                .ToList();
+
+            if (deletedTests.Count > 0)
             {
-                return AssetDeleteResult.DidNotDelete;
+                NotifyTestsDeleted(deletedTests);
+                if (db.RemoveGeneratedTests(deletedTests.Select(entry => entry.Test), saveChanges: false) > 0)
+                    changed = true;
             }
 
-            // 2. Carrega a instância do nosso banco de dados.
-            var db = LaundryNDishes.Core.TestDatabase.Instance;
-            if (db == null || db.Classes == null || db.Classes.Count == 0)
+            if (db.PruneEmptyGroups(saveChanges: false) > 0)
+                changed = true;
+
+            return changed;
+        }
+
+        public static void NotifyTestsDeleted(
+            IEnumerable<(ClassTestGroup ClassGroup, MethodTestGroup MethodGroup, GeneratedTestData Test)> entries)
+        {
+            if (entries == null) return;
+
+            foreach (var entry in entries)
             {
-                return AssetDeleteResult.DidNotDelete;
+                var test = entry.Test;
+                if (test == null) continue;
+
+                string sutName = test.TargetScript != null
+                    ? test.TargetScript.name
+                    : entry.ClassGroup?.ClassName;
+                string methodName = entry.MethodGroup?.MethodName ?? test.SutMethod;
+
+                TelemetryQueue.Enqueue(new TelemetryEvent
+                {
+                    action = "TestDeleted",
+                    status = "SUCCESS",
+                    testId = test.GeneratedTestFilePath,
+                    sutMethodId = string.IsNullOrEmpty(sutName) ? methodName : $"{sutName}.{methodName}",
+                    sceneRelation = test.relatedScene != null ? AssetDatabase.GetAssetPath(test.relatedScene) : string.Empty,
+                    prefabRelation = test.relatedPrefab != null ? AssetDatabase.GetAssetPath(test.relatedPrefab) : string.Empty,
+                    objectIdRelation = test.relatedObject is { ObjectName: var objectName }
+                        ? objectName ?? string.Empty
+                        : string.Empty,
+                    isPureCSharp = test.IsEditMode
+                });
             }
+        }
 
-            int generatedTestsRemoved = 0;
-            int methodGroupsRemoved = 0;
-            int classGroupsRemoved = 0;
+        private static bool AssetFileExists(string assetPath)
+        {
+            return TryGetAbsoluteFilePath(assetPath, out string absolutePath) && File.Exists(absolutePath);
+        }
 
-            // 3. Percorre de trás para frente: ClassTestGroup → MethodTestGroup → GeneratedTestData.
-            for (int ci = db.Classes.Count - 1; ci >= 0; ci--)
+        private static bool TryGetAbsoluteFilePath(string assetPath, out string absolutePath)
+        {
+            absolutePath = string.Empty;
+            if (string.IsNullOrWhiteSpace(assetPath)) return false;
+
+            try
             {
-                var classGroup = db.Classes[ci];
-                string classTargetPath = classGroup.TargetScript != null
-                    ? AssetDatabase.GetAssetPath(classGroup.TargetScript)
-                    : null;
-                bool classTargetDeleted = string.Equals(classTargetPath, assetPath, StringComparison.OrdinalIgnoreCase);
+                string projectRoot = Directory.GetParent(Application.dataPath)?.FullName;
+                if (string.IsNullOrWhiteSpace(projectRoot)) return false;
 
-                if (classTargetDeleted)
-                {
-                    if (classGroup.Methods != null)
-                    {
-                        foreach (var methodGroup in classGroup.Methods)
-                        {
-                            generatedTestsRemoved += methodGroup.GeneratedTests?.Count ?? 0;
-                        }
-                        methodGroupsRemoved += classGroup.Methods.Count;
-                    }
+                string normalizedPath = assetPath.Replace('\\', '/');
+                string fullPath = Path.GetFullPath(Path.IsPathRooted(normalizedPath)
+                    ? normalizedPath
+                    : Path.Combine(projectRoot, normalizedPath.Replace('/', Path.DirectorySeparatorChar)));
+                string projectPrefix = Path.GetFullPath(projectRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!fullPath.StartsWith(projectPrefix, StringComparison.OrdinalIgnoreCase)) return false;
 
-                    db.Classes.RemoveAt(ci);
-                    classGroupsRemoved++;
-                    continue;
-                }
-
-                if (classGroup.Methods == null)
-                {
-                    db.Classes.RemoveAt(ci);
-                    classGroupsRemoved++;
-                    continue;
-                }
-
-                for (int mi = classGroup.Methods.Count - 1; mi >= 0; mi--)
-                {
-                    var methodGroup = classGroup.Methods[mi];
-                    if (methodGroup.GeneratedTests != null)
-                    {
-                        var deletedTests = methodGroup.GeneratedTests.Where(testData =>
-                        {
-                            string generatedPath = testData.GeneratedTestScript != null
-                                ? AssetDatabase.GetAssetPath(testData.GeneratedTestScript)
-                                : null;
-
-                            if (string.Equals(generatedPath, assetPath, StringComparison.OrdinalIgnoreCase))
-                                return true;
-
-                            if (!string.IsNullOrEmpty(testData.GeneratedTestFilePath) &&
-                                string.Equals(testData.GeneratedTestFilePath, assetPath, StringComparison.OrdinalIgnoreCase))
-                                return true;
-
-                            string sutPath = testData.TargetScript != null
-                                ? AssetDatabase.GetAssetPath(testData.TargetScript)
-                                : null;
-
-                            return string.Equals(sutPath, assetPath, StringComparison.OrdinalIgnoreCase);
-                        }).ToList();
-
-                        foreach (var testData in deletedTests)
-                        {
-                            string testId = !string.IsNullOrEmpty(testData.GeneratedTestFilePath)
-                                ? testData.GeneratedTestFilePath
-                                : assetPath;
-
-                            string sutName = testData.TargetScript != null ? testData.TargetScript.name : classGroup.ClassName;
-                            string sutMethodId = string.IsNullOrEmpty(sutName)
-                                ? methodGroup.MethodName
-                                : $"{sutName}.{methodGroup.MethodName}";
-
-                            TelemetryQueue.Enqueue(new LaundryNDishes.Core.TelemetryEvent
-                            {
-                                action = "TestDeleted",
-                                status = "SUCCESS",
-                                testId = testId,
-                                sutMethodId = sutMethodId,
-                                sceneRelation = testData.relatedScene != null ? AssetDatabase.GetAssetPath(testData.relatedScene) : string.Empty,
-                                prefabRelation = testData.relatedPrefab != null ? AssetDatabase.GetAssetPath(testData.relatedPrefab) : string.Empty,
-                                objectIdRelation = testData.relatedObject.ObjectName,
-                                isPureCSharp = testData.IsEditMode
-                            });
-                        }
-
-                        int removed = methodGroup.GeneratedTests.RemoveAll(t => deletedTests.Contains(t));
-                        generatedTestsRemoved += removed;
-                    }
-
-                    // Remove MethodTestGroup que ficou sem testes.
-                    if (methodGroup.GeneratedTests == null || methodGroup.GeneratedTests.Count == 0)
-                    {
-                        classGroup.Methods.RemoveAt(mi);
-                        methodGroupsRemoved++;
-                    }
-                }
-
-                // Remove ClassTestGroup que ficou sem métodos.
-                if (classGroup.Methods.Count == 0)
-                {
-                    db.Classes.RemoveAt(ci);
-                    classGroupsRemoved++;
-                }
+                absolutePath = fullPath;
+                return true;
             }
-
-            int totalRemoved = generatedTestsRemoved + methodGroupsRemoved + classGroupsRemoved;
-
-            // 4. Se removemos algo, marca o banco de dados como "sujo" para persistir no disco.
-            if (totalRemoved > 0)
+            catch
             {
-                EditorUtility.SetDirty(db);
-                AssetDatabase.SaveAssets();
-                Debug.Log(
-                    $"[DatabaseJanitor] Removidos {generatedTestsRemoved} teste(s), {methodGroupsRemoved} método(s) e {classGroupsRemoved} classe(s) órfãos do TestDatabase devido à exclusão de '{assetPath}'."
-                );
+                return false;
             }
-
-            // 5. Permite que a Unity continue com a exclusão do arquivo.
-            return AssetDeleteResult.DidNotDelete;
         }
     }
 }

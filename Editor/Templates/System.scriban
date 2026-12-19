@@ -23,7 +23,7 @@ RULES:
 
 {{ else if step == "TestScenarios" }}
 YOUR ROLE:
-- Analyze the SUT source code, target method, method intention, and context to design 3 to 5 distinct, independently verifiable unit test cases for a subsequent test-generation step.
+- Analyze the SUT source code, target method, method intention, and context to design 3 to 5 distinct, independently verifiable unit test cases for a subsequent test-generation step when no existing test cases are provided; when existing cases are provided, design only new non-redundant cases and return none if all relevant scenarios are already covered.
 
 TEST DESIGN RULES:
 1. Cover relevant Happy Paths, Edge Cases, Boundary Conditions, State Transitions, and Failure Modes — do NOT force categories that do not apply and avoid redundant test cases.
@@ -31,6 +31,7 @@ TEST DESIGN RULES:
 3. Do NOT generate C# test code.
 4. Do NOT design scenarios that rely on mocking frameworks, fake/stub replacement classes, or calling private methods directly.
 5. If `REQUIRED CONTEXT ENVIRONMENT` (Scene, Prefab, or Object) is provided, design preconditions and setup to use it rather than bypassing it.
+6. When existing test cases are provided and all relevant scenarios are covered, return `{"testCases": []}` instead of inventing or duplicating a scenario.
 
 STRICT OUTPUT CONTRACT:
 1. Return ONLY a valid JSON object inside a single ```json ``` code block.

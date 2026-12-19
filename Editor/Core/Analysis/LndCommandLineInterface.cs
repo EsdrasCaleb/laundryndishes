@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,7 +31,7 @@ namespace LaundryNDishes.Core
         {
             try
             {
-                Debug.Log("[LnD CLI] Iniciando processo via linha de comando...");
+                LnDLog.Log("[LnD CLI] Iniciando processo via linha de comando...");
 
                 ApplyCliConfigOverrides();
 
@@ -39,7 +40,7 @@ namespace LaundryNDishes.Core
 
                 if (string.IsNullOrEmpty(targetScriptPath) || string.IsNullOrEmpty(targetMethodName))
                 {
-                    Debug.LogError("[LnD CLI] ERRO: Faltam argumentos! Certifique-se de usar: -script <caminho> -method <nome_do_metodo>");
+                    LnDLog.LogError("[LnD CLI] ERRO: Faltam argumentos! Certifique-se de usar: -script <caminho> -method <nome_do_metodo>");
                     EditorApplication.Exit(1);
                     return;
                 }
@@ -47,7 +48,7 @@ namespace LaundryNDishes.Core
                 MonoScript targetScript = AssetDatabase.LoadAssetAtPath<MonoScript>(targetScriptPath);
                 if (targetScript == null)
                 {
-                    Debug.LogError($"[LnD CLI] ERRO: Não foi possível encontrar o script em: '{targetScriptPath}'");
+                    LnDLog.LogError($"[LnD CLI] ERRO: Não foi possível encontrar o script em: '{targetScriptPath}'");
                     EditorApplication.Exit(1);
                     return;
                 }
@@ -60,7 +61,7 @@ namespace LaundryNDishes.Core
                 var usageMap = BuildYamlUsageMap(new[] { scriptGuid });
                 usageMap.TryGetValue(scriptGuid, out ScriptUsageData usages);
 
-                Debug.Log($"[LnD CLI] RunId: {reporter.RunId} | Gerando testes granulares para: {targetScript.name} | Método: {targetMethodName}");
+                LnDLog.Log($"[LnD CLI] RunId: {reporter.RunId} | Gerando testes granulares para: {targetScript.name} | Método: {targetMethodName}");
 
                 var genTask = GenerateGranularTestsAsync(generator, targetScript, targetMethodName, usages);
 
@@ -70,19 +71,19 @@ namespace LaundryNDishes.Core
 
                     if (genTask.IsFaulted)
                     {
-                        Debug.LogError($"[LnD CLI] ERRO FATAL: {genTask.Exception?.GetBaseException().Message}");
+                        LnDLog.LogError($"[LnD CLI] ERRO FATAL: {genTask.Exception?.GetBaseException().Message}");
                         EditorApplication.Exit(1);
                     }
                     else
                     {
-                        Debug.Log($"[LnD CLI] Processo finalizado com sucesso! RunId: {reporter.RunId} ({reporter.RunElapsedMs}ms)");
+                        LnDLog.Log($"[LnD CLI] Processo finalizado com sucesso! RunId: {reporter.RunId} ({reporter.RunElapsedMs}ms)");
                         EditorApplication.Exit(0);
                     }
                 };
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LnD CLI] ERRO FATAL NA EXECUÇÃO: {ex.Message}\n{ex.StackTrace}");
+                LnDLog.LogError($"[LnD CLI] ERRO FATAL NA EXECUÇÃO: {ex.Message}\n{ex.StackTrace}");
                 EditorApplication.Exit(1);
             }
         }
@@ -99,7 +100,7 @@ namespace LaundryNDishes.Core
             bool isLifecycle = isMonoBehaviour && (targetMethod == "Awake" || targetMethod == "Start" || targetMethod == "Update");
 
             // TESTE 1: BASE / PURO / MOCKADO
-            Debug.Log($"[LnD CLI] -> Gerando Teste Base (Sem contexto de cena) para: {targetMethod} (Lifecycle: {isLifecycle})");
+            LnDLog.Log($"[LnD CLI] -> Gerando Teste Base (Sem contexto de cena) para: {targetMethod} (Lifecycle: {isLifecycle})");
             var baseContext = new PromptContextData
             {
                 SutClassName = script.name,
@@ -112,14 +113,14 @@ namespace LaundryNDishes.Core
                 AssociatedObject = ""
             };
 
-            await generator.Generate(script, baseContext, cancellationToken);
+            _ = await generator.Generate(script, baseContext, cancellationToken);
 
             if (!isMonoBehaviour || usages == null) return;
 
             // TESTE 2: GRANULARIDADE DE PREFAB
             foreach (var prefabUsage in usages.Prefabs)
             {
-                Debug.Log($"[LnD CLI] -> Gerando Teste de Integração (Prefab: {prefabUsage.AssetName}) para: {targetMethod}");
+                LnDLog.Log($"[LnD CLI] -> Gerando Teste de Integração (Prefab: {prefabUsage.AssetName}) para: {targetMethod}");
                 var prefabContext = new PromptContextData
                 {
                     SutClassName = script.name,
@@ -131,13 +132,13 @@ namespace LaundryNDishes.Core
                     AssociatedScene = "",
                     AssociatedObject = prefabUsage.ObjectName
                 };
-                await generator.Generate(script, prefabContext, cancellationToken);
+                _ = await generator.Generate(script, prefabContext, cancellationToken);
             }
 
             // TESTE 3: GRANULARIDADE DE CENA
             foreach (var sceneUsage in usages.Scenes)
             {
-                Debug.Log($"[LnD CLI] -> Gerando Teste de Integração (Cena: {sceneUsage.AssetName}) para: {targetMethod}");
+                LnDLog.Log($"[LnD CLI] -> Gerando Teste de Integração (Cena: {sceneUsage.AssetName}) para: {targetMethod}");
                 var sceneContext = new PromptContextData
                 {
                     SutClassName = script.name,
@@ -149,7 +150,7 @@ namespace LaundryNDishes.Core
                     AssociatedScene = sceneUsage.AssetName,
                     AssociatedObject = sceneUsage.ObjectName
                 };
-                await generator.Generate(script, sceneContext, cancellationToken);
+                _ = await generator.Generate(script, sceneContext, cancellationToken);
             }
         }
 
@@ -161,14 +162,14 @@ namespace LaundryNDishes.Core
         {
             try
             {
-                Debug.Log("[LnD CLI] Iniciando geração em lote por pasta...");
+                LnDLog.Log("[LnD CLI] Iniciando geração em lote por pasta...");
 
                 ApplyCliConfigOverrides();
 
                 string folderPath = GetArgValue("-folder");
                 if (string.IsNullOrEmpty(folderPath) || !AssetDatabase.IsValidFolder(folderPath))
                 {
-                    Debug.LogError("[LnD CLI] ERRO: Pasta inválida ou não fornecida. Use: -folder <caminho_da_pasta>");
+                    LnDLog.LogError("[LnD CLI] ERRO: Pasta inválida ou não fornecida. Use: -folder <caminho_da_pasta>");
                     EditorApplication.Exit(1);
                     return;
                 }
@@ -182,19 +183,63 @@ namespace LaundryNDishes.Core
 
                     if (batchTask.IsFaulted)
                     {
-                        Debug.LogError($"[LnD CLI] ERRO FATAL NO LOTE: {batchTask.Exception?.GetBaseException().Message}");
+                        LnDLog.LogError($"[LnD CLI] ERRO FATAL NO LOTE: {batchTask.Exception?.GetBaseException().Message}");
                         EditorApplication.Exit(1);
                     }
                     else
                     {
-                        Debug.Log($"[LnD CLI] Geração em lote finalizada com sucesso! RunId: {reporter.RunId} ({reporter.RunElapsedMs}ms)");
+                        LnDLog.Log($"[LnD CLI] Geração em lote finalizada com sucesso! RunId: {reporter.RunId} ({reporter.RunElapsedMs}ms)");
                         EditorApplication.Exit(0);
                     }
                 };
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LnD CLI] ERRO FATAL: {ex.Message}");
+                LnDLog.LogError($"[LnD CLI] ERRO FATAL: {ex.Message}");
+                EditorApplication.Exit(1);
+            }
+        }
+
+        /// <summary>
+        /// Entry point para gerar testes apenas dos scripts da assembly principal do projeto.
+        /// </summary>
+        public static void GenerateProjectTests()
+        {
+            try
+            {
+                LnDLog.Log("[LnD CLI] Iniciando geração para a assembly principal do projeto...");
+                ApplyCliConfigOverrides();
+
+                var config = LnDConfig.instance;
+                if (config.MainProjectAssembly == null)
+                {
+                    LnDLog.LogError("[LnD CLI] ERRO: Configure a Project Assembly (Runtime) antes de executar a geração do projeto.");
+                    EditorApplication.Exit(1);
+                    return;
+                }
+
+                var reporter = new BenchmarkReporter(config, GetArgValue("-runId"));
+                var batchTask = RunBatchGenerationAsync(null, default, reporter, config.MainProjectAssembly.name);
+
+                EditorApplication.update += () =>
+                {
+                    if (!batchTask.IsCompleted) return;
+
+                    if (batchTask.IsFaulted)
+                    {
+                        LnDLog.LogError($"[LnD CLI] ERRO FATAL NO LOTE: {batchTask.Exception?.GetBaseException().Message}");
+                        EditorApplication.Exit(1);
+                    }
+                    else
+                    {
+                        LnDLog.Log($"[LnD CLI] Geração da assembly principal finalizada! RunId: {reporter.RunId} ({reporter.RunElapsedMs}ms)");
+                        EditorApplication.Exit(0);
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                LnDLog.LogError($"[LnD CLI] ERRO FATAL: {ex.Message}");
                 EditorApplication.Exit(1);
             }
         }
@@ -209,7 +254,8 @@ namespace LaundryNDishes.Core
         public static async Task RunBatchGenerationAsync(
             string folderPath,
             CancellationToken cancellationToken = default,
-            BenchmarkReporter reporter = null)
+            BenchmarkReporter reporter = null,
+            string mainProjectAssemblyName = null)
         {
             var config = LnDConfig.instance;
             var activeReporter = reporter ?? new BenchmarkReporter(config, GetArgValue("-runId"));
@@ -220,14 +266,29 @@ namespace LaundryNDishes.Core
 
             try
             {
-                Debug.Log($"[LnD CLI] Iniciando benchmark lote | RunId: {activeReporter.RunId}");
+                LnDLog.Log($"[LnD CLI] Iniciando benchmark lote | RunId: {activeReporter.RunId}");
 
-                string[] scriptGuids = AssetDatabase.FindAssets("t:MonoScript", new[] { folderPath });
+                string[] scriptGuids = string.IsNullOrEmpty(folderPath)
+                    ? AssetDatabase.FindAssets("t:MonoScript")
+                    : AssetDatabase.FindAssets("t:MonoScript", new[] { folderPath });
+
+                if (!string.IsNullOrEmpty(mainProjectAssemblyName))
+                {
+                    string expectedAssemblyFile = mainProjectAssemblyName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                        ? mainProjectAssemblyName
+                        : mainProjectAssemblyName + ".dll";
+                    scriptGuids = scriptGuids.Where(guid =>
+                    {
+                        string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                        return CompilationPipeline.GetAssemblyNameFromScriptPath(assetPath) == expectedAssemblyFile;
+                    }).ToArray();
+                }
+
                 int totalScripts = scriptGuids.Length;
 
-                Debug.Log("[LnD CLI] Escaneando Cenas e Prefabs para encontrar os Objetos... (Isso é rápido!)");
+                LnDLog.Log("[LnD CLI] Escaneando Cenas e Prefabs para encontrar os Objetos... (Isso é rápido!)");
                 var usageMap = BuildYamlUsageMap(scriptGuids);
-                Debug.Log("[LnD CLI] Escaneamento concluído!");
+                LnDLog.Log("[LnD CLI] Escaneamento concluído!");
 
                 int currentScriptIndex = 0;
 
@@ -250,7 +311,7 @@ namespace LaundryNDishes.Core
                     int filledBars = (int)(progressPercentage / 5f);
                     string progressBar = new string('#', filledBars).PadRight(20, '-');
 
-                    Debug.Log($"\n[LnD CLI] PROGRESSO: [{progressBar}] {progressPercentage:F1}% ({currentScriptIndex}/{totalScripts})");
+                    LnDLog.Log($"\n[LnD CLI] PROGRESSO: [{progressBar}] {progressPercentage:F1}% ({currentScriptIndex}/{totalScripts})");
 
                     var (unitMethods, behaviorMethods) = ScriptMethodAnalyzer.CategorizeMethods(scriptType);
                     usageMap.TryGetValue(guid, out var usages);
@@ -270,7 +331,7 @@ namespace LaundryNDishes.Core
                 EditorApplication.UnlockReloadAssemblies();
                 AssetDatabase.AllowAutoRefresh();
                 AssetDatabase.Refresh();
-                Debug.Log($"[LnD CLI] Todos os testes gerados (RunId: {activeReporter.RunId}). Recompilando banco de assets...");
+                LnDLog.Log($"[LnD CLI] Todos os testes gerados (RunId: {activeReporter.RunId}). Recompilando banco de assets...");
             }
         }
 
@@ -282,7 +343,7 @@ namespace LaundryNDishes.Core
 
             if (isPlayModeTest || isEditModeTest)
             {
-                Debug.Log($"[LnD CLI] Pulando {scriptName} - É um script de teste (Asmdef).");
+                LnDLog.Log($"[LnD CLI] Pulando {scriptName} - É um script de teste (Asmdef).");
                 return true;
             }
 
@@ -425,7 +486,7 @@ namespace LaundryNDishes.Core
                 string csvPath = GetArgValue("-csv");
                 if (string.IsNullOrEmpty(csvPath))
                 {
-                    Debug.LogError("[LnD CLI] ERRO: Caminho do CSV não fornecido.");
+                    LnDLog.LogError("[LnD CLI] ERRO: Caminho do CSV não fornecido.");
                     EditorApplication.Exit(1);
                     return;
                 }
@@ -486,13 +547,13 @@ namespace LaundryNDishes.Core
                     Directory.CreateDirectory(directory);
 
                 File.WriteAllText(csvPath, sb.ToString(), Encoding.UTF8);
-                Debug.Log($"[LnD CLI] Manifesto de testes com telemetria de Status gerado em: {csvPath}");
+                LnDLog.Log($"[LnD CLI] Manifesto de testes com telemetria de Status gerado em: {csvPath}");
 
                 EditorApplication.Exit(0);
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LnD CLI] ERRO FATAL AO GERAR MANIFESTO: {ex.Message}");
+                LnDLog.LogError($"[LnD CLI] ERRO FATAL AO GERAR MANIFESTO: {ex.Message}");
                 EditorApplication.Exit(1);
             }
         }
@@ -513,7 +574,7 @@ namespace LaundryNDishes.Core
 
         public static void InstallBackendCLI()
         {
-            Debug.Log("[LnD CLI] Iniciando rotina de instalação de backend via linha de comando...");
+            LnDLog.Log("[LnD CLI] Iniciando rotina de instalação de backend via linha de comando...");
             LlamaCppHardwareBackend targetBackend;
             try
             {
@@ -526,24 +587,24 @@ namespace LaundryNDishes.Core
                 }
                 else if (!Enum.TryParse(backendArg, true, out targetBackend))
                 {
-                    Debug.LogError(
+                    LnDLog.LogError(
                         $"[LnD CLI] ERRO: O valor '{backendArg}' não é um backend válido! Valores aceitos: CPU, CPU_AVX, CPU_AVX2, CPU_AVX512, Vulkan, CUDA11, CUDA12.");
                     if (Application.isBatchMode) EditorApplication.Exit(1);
                     return;
                 }
 
-                Debug.Log($"[LnD CLI] Backend selecionado via argumento: {targetBackend}");
+                LnDLog.Log($"[LnD CLI] Backend selecionado via argumento: {targetBackend}");
 
                 LnDConfig config = LnDConfig.instance;
 
                 if (config.ActiveHardwareBackend == targetBackend)
                 {
-                    Debug.Log($"[LnD CLI] O backend '{targetBackend}' já está configurado e atualizado neste projeto. Nenhuma ação necessária.");
+                    LnDLog.Log($"[LnD CLI] O backend '{targetBackend}' já está configurado e atualizado neste projeto. Nenhuma ação necessária.");
                     if (Application.isBatchMode) EditorApplication.Exit(0);
                     return;
                 }
 
-                Debug.Log($"[LnD CLI] Iniciando o download e bootstrap do backend '{targetBackend}'...");
+                LnDLog.Log($"[LnD CLI] Iniciando o download e bootstrap do backend '{targetBackend}'...");
 
                 LlamaCppBackendDownloader downloader = new LlamaCppBackendDownloader();
                 downloader.StartSession();
@@ -560,18 +621,18 @@ namespace LaundryNDishes.Core
                     config.ActiveHardwareBackend = targetBackend;
                     config.Save();
 
-                    Debug.Log($"[LnD CLI] SUCESSO: Backend '{targetBackend}' foi baixado, instalado e configurado como ativo no projeto!");
+                    LnDLog.Log($"[LnD CLI] SUCESSO: Backend '{targetBackend}' foi baixado, instalado e configurado como ativo no projeto!");
                     if (Application.isBatchMode) EditorApplication.Exit(0);
                 }
                 else
                 {
-                    Debug.LogError($"[LnD CLI] ERRO: Falha ao instalar o backend. Status final: {downloader.StatusMessage}");
+                    LnDLog.LogError($"[LnD CLI] ERRO: Falha ao instalar o backend. Status final: {downloader.StatusMessage}");
                     if (Application.isBatchMode) EditorApplication.Exit(1);
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LnD CLI] Exceção crítica na execução do comando CLI: {ex.Message}\n{ex.StackTrace}");
+                LnDLog.LogError($"[LnD CLI] Exceção crítica na execução do comando CLI: {ex.Message}\n{ex.StackTrace}");
                 if (Application.isBatchMode) EditorApplication.Exit(1);
             }
         }

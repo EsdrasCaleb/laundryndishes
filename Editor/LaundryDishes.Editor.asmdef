@@ -33,7 +33,7 @@
         "Microsoft.Extensions.AI.Abstractions.dll",
         "System.Numerics.Tensors.dll"
     ],
-    "autoReferenced": true,
+    "autoReferenced": false,
     "defineConstraints": [],
     "versionDefines": [],
     "noEngineReferences": false

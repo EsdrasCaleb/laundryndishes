@@ -3,12 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
 namespace LaundryNDishes.Core
 {
-    [CreateAssetMenu(fileName = "TestDatabase", menuName = "Laundry & Dishes/Test Database")]
+    [CreateAssetMenu(fileName = "TestDatabase", menuName = "LnD Test Generation/Test Database")]
     public class TestDatabase : ScriptableObject
     {
         public List<ClassTestGroup> Classes = new List<ClassTestGroup>();
@@ -21,6 +20,13 @@ namespace LaundryNDishes.Core
         {
             get
             {
+                var activeDatabase = LnDConfig.instance.ActiveDatabase;
+                if (activeDatabase != null)
+                {
+                    _instance = activeDatabase;
+                    return _instance;
+                }
+
                 if (_instance != null) return _instance;
 
                 string[] guids = AssetDatabase.FindAssets("t:TestDatabase");
@@ -49,11 +55,22 @@ namespace LaundryNDishes.Core
         private static void OnScriptsReloaded()
         {
             var db = Instance;
-            if (db != null)
+            db?.SyncOnDomainReload();
+        }
+
+        private void SyncOnDomainReload()
+        {
+            bool dirty = ResolvePendingScripts();
+            dirty |= DatabaseJanitor.SyncDeletedAssets(this);
+            dirty |= ScriptPostprocessor.SyncModifiedScripts(this);
+
+            if (dirty)
             {
-                db.ResolvePendingScripts();
-                db.TriggerPendingAutoRuns();
+                EditorUtility.SetDirty(this);
+                AssetDatabase.SaveAssets();
             }
+
+            TriggerPendingAutoRuns();
         }
 
         #region Hierarchy Lookup & Creation
@@ -260,18 +277,222 @@ namespace LaundryNDishes.Core
         public List<GeneratedTestData> GetAllGeneratedTestData()
         {
             var all = new List<GeneratedTestData>();
+            if (Classes == null) return all;
+
             foreach (var classGroup in Classes)
             {
-                if (classGroup.Methods == null) continue;
+                if (classGroup?.Methods == null) continue;
                 foreach (var methodGroup in classGroup.Methods)
                 {
-                    if (methodGroup.GeneratedTests != null)
+                    if (methodGroup?.GeneratedTests != null)
                     {
                         all.AddRange(methodGroup.GeneratedTests);
                     }
                 }
             }
             return all;
+        }
+
+        public List<(ClassTestGroup ClassGroup, MethodTestGroup MethodGroup, GeneratedTestData Test)> GetAllGeneratedTestEntries()
+        {
+            var entries = new List<(ClassTestGroup, MethodTestGroup, GeneratedTestData)>();
+            if (Classes == null) return entries;
+
+            foreach (var classGroup in Classes)
+            {
+                if (classGroup?.Methods == null) continue;
+                foreach (var methodGroup in classGroup.Methods)
+                {
+                    if (methodGroup?.GeneratedTests == null) continue;
+                    entries.AddRange(methodGroup.GeneratedTests
+                        .Where(test => test != null)
+                        .Select(test => (classGroup, methodGroup, test)));
+                }
+            }
+
+            return entries;
+        }
+
+        public bool TryGetMethodGroupAt(int classIndex, int methodIndex, out ClassTestGroup classGroup, out MethodTestGroup methodGroup)
+        {
+            classGroup = null;
+            methodGroup = null;
+            if (Classes == null || classIndex < 0 || classIndex >= Classes.Count) return false;
+
+            classGroup = Classes[classIndex];
+            if (classGroup?.Methods == null || methodIndex < 0 || methodIndex >= classGroup.Methods.Count)
+            {
+                classGroup = null;
+                return false;
+            }
+
+            methodGroup = classGroup.Methods[methodIndex];
+            return methodGroup != null;
+        }
+
+        public bool TryGetTestAssetPath(GeneratedTestData test, out string assetPath)
+        {
+            assetPath = string.Empty;
+            if (test == null) return false;
+
+            string path = test.GeneratedTestScript != null
+                ? AssetDatabase.GetAssetPath(test.GeneratedTestScript)
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(path))
+                path = test.GeneratedTestFilePath;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+
+            if (!TryGetAbsoluteAssetPath(path, out string absolutePath)) return false;
+            if (!absolutePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) return false;
+
+            string projectRoot = GetProjectRoot();
+            string projectPrefix = projectRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            assetPath = absolutePath.Substring(projectPrefix.Length).Replace('\\', '/');
+            return assetPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public int RemoveGeneratedTests(IEnumerable<GeneratedTestData> generatedTests, bool saveChanges = true)
+        {
+            var targets = new HashSet<GeneratedTestData>(
+                generatedTests?.Where(test => test != null) ?? Enumerable.Empty<GeneratedTestData>());
+            if (targets.Count == 0 || Classes == null) return 0;
+
+            int removed = 0;
+            foreach (var classGroup in Classes)
+            {
+                if (classGroup?.Methods == null) continue;
+                foreach (var methodGroup in classGroup.Methods)
+                {
+                    if (methodGroup?.GeneratedTests == null) continue;
+                    removed += methodGroup.GeneratedTests.RemoveAll(test => targets.Contains(test));
+                }
+            }
+
+            bool pruned = PruneEmptyGroupsInternal();
+            if (saveChanges && (removed > 0 || pruned))
+                SaveDatabase();
+            return removed;
+        }
+
+        public int PruneEmptyGroups(bool saveChanges = true)
+        {
+            bool changed = PruneEmptyGroupsInternal();
+            if (changed && saveChanges) SaveDatabase();
+            return changed ? 1 : 0;
+        }
+
+        public List<GeneratedTestData> DeleteGeneratedTestAssets(IEnumerable<GeneratedTestData> generatedTests)
+        {
+            var snapshots = generatedTests?.Where(test => test != null)
+                .Distinct()
+                .Select(test =>
+                {
+                    bool hasPath = TryGetTestAssetPath(test, out string path);
+                    return (Test: test, HasPath: hasPath, Path: path);
+                })
+                .ToList() ?? new List<(GeneratedTestData Test, bool HasPath, string Path)>();
+            var deleted = new List<GeneratedTestData>();
+
+            foreach (var snapshot in snapshots)
+            {
+                if (!snapshot.HasPath)
+                {
+                    if (snapshot.Test.GeneratedTestScript == null && string.IsNullOrWhiteSpace(snapshot.Test.GeneratedTestFilePath))
+                        deleted.Add(snapshot.Test);
+                    else
+                        LaundryNDishes.Core.LnDLog.LogWarning("[TestDatabase] Refusing to delete a generated test with an unsafe or unresolved asset path.");
+                    continue;
+                }
+
+                if (AssetDatabase.DeleteAsset(snapshot.Path) || !AssetFileExists(snapshot.Path))
+                    deleted.Add(snapshot.Test);
+                else
+                    LaundryNDishes.Core.LnDLog.LogWarning($"[TestDatabase] Could not delete generated test asset '{snapshot.Path}'. Its database entry was preserved.");
+            }
+
+            if (deleted.Count > 0)
+            {
+                var deletedTests = new HashSet<GeneratedTestData>(deleted);
+                var deletedEntries = GetAllGeneratedTestEntries()
+                    .Where(entry => deletedTests.Contains(entry.Test))
+                    .ToList();
+                DatabaseJanitor.NotifyTestsDeleted(deletedEntries);
+                RemoveGeneratedTests(deleted);
+            }
+
+            return deleted;
+        }
+
+        public int RemoveClassGroups(IEnumerable<ClassTestGroup> classGroups, bool saveChanges = true)
+        {
+            if (Classes == null) return 0;
+            var targets = new HashSet<ClassTestGroup>(
+                classGroups?.Where(group => group != null) ?? Enumerable.Empty<ClassTestGroup>());
+            if (targets.Count == 0) return 0;
+
+            int removed = Classes.RemoveAll(group => targets.Contains(group));
+            bool pruned = PruneEmptyGroupsInternal();
+            if (saveChanges && (removed > 0 || pruned)) SaveDatabase();
+            return removed;
+        }
+
+        public int RemoveClassGroupsForTargetPath(string assetPath)
+        {
+            if (string.IsNullOrWhiteSpace(assetPath) || Classes == null) return 0;
+            var targets = Classes.Where(group => group?.TargetScript != null &&
+                string.Equals(AssetDatabase.GetAssetPath(group.TargetScript), assetPath, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            return RemoveClassGroups(targets);
+        }
+
+        private bool PruneEmptyGroupsInternal()
+        {
+            if (Classes == null) return false;
+            bool changed = false;
+
+            for (int ci = Classes.Count - 1; ci >= 0; ci--)
+            {
+                var classGroup = Classes[ci];
+                if (classGroup?.Methods == null)
+                {
+                    Classes.RemoveAt(ci);
+                    changed = true;
+                    continue;
+                }
+
+                for (int mi = classGroup.Methods.Count - 1; mi >= 0; mi--)
+                {
+                    var methodGroup = classGroup.Methods[mi];
+                    if (methodGroup?.GeneratedTests == null)
+                    {
+                        classGroup.Methods.RemoveAt(mi);
+                        changed = true;
+                        continue;
+                    }
+
+                    if (methodGroup.GeneratedTests.RemoveAll(test => test == null) > 0)
+                        changed = true;
+                    if (methodGroup.GeneratedTests.Count == 0)
+                    {
+                        classGroup.Methods.RemoveAt(mi);
+                        changed = true;
+                    }
+                }
+
+                if (classGroup.Methods.Count == 0)
+                {
+                    Classes.RemoveAt(ci);
+                    changed = true;
+                }
+            }
+
+            return changed;
+        }
+
+        private void SaveDatabase()
+        {
+            EditorUtility.SetDirty(this);
+            AssetDatabase.SaveAssets();
         }
 
         #endregion
@@ -285,101 +506,119 @@ namespace LaundryNDishes.Core
             if (Application.isBatchMode) return;
 
             var pending = GetAllGeneratedTestData()
-                .Where(t => t.PendingAutoRun && t.GeneratedTestScript != null && t.IndividualTests != null && t.IndividualTests.Count > 0)
+                .Where(t => t != null && t.PendingAutoRun && t.GeneratedTestScript != null && t.IndividualTests != null && t.IndividualTests.Count > 0)
                 .ToList();
 
             if (pending.Count == 0) return;
 
-            // Separa EditMode e PlayMode (cada TestRunnerApi.Execute roda um TestMode por vez)
-            var editBatch = pending.Where(t => t.IsEditMode).ToList();
-            var playBatch = pending.Where(t => !t.IsEditMode).ToList();
-
-            // Se houver os dois, roda EditMode primeiro e deixa PlayMode pendente para logo depois
-            var currentBatch = editBatch.Count > 0 ? editBatch : playBatch;
-            bool isEditMode = editBatch.Count > 0;
-
-            var asmAsset = isEditMode ? config.EditorTestAssembly : config.PlayModeTestAssembly;
-            if (asmAsset == null)
-            {
-                foreach (var t in currentBatch) t.PendingAutoRun = false;
-                EditorUtility.SetDirty(this);
-                AssetDatabase.SaveAssets();
-                return;
-            }
-
-            foreach (var t in currentBatch)
-                t.PendingAutoRun = false;
+            foreach (var test in pending)
+                test.PendingAutoRun = false;
 
             EditorUtility.SetDirty(this);
             AssetDatabase.SaveAssets();
 
-            string assemblyName = asmAsset.name;
-            TestMode mode = isEditMode ? TestMode.EditMode : TestMode.PlayMode;
-            bool hasMorePlayMode = isEditMode && playBatch.Count > 0;
-
             EditorApplication.delayCall += async () =>
             {
                 var executor = new TestExecutor();
-                await executor.RunBatch(assemblyName, currentBatch, mode);
-
-                if (hasMorePlayMode && Instance != null)
-                {
-                    Instance.TriggerPendingAutoRuns();
-                }
+                await executor.RunGeneratedTestsAsync(pending);
             };
         }
 
-        public void ResolvePendingScripts()
+        public bool ResolvePendingScripts()
         {
-            bool needsSave = false;
+            bool changed = false;
+            if (Classes == null) return false;
 
             for (int ci = Classes.Count - 1; ci >= 0; ci--)
             {
                 var classGroup = Classes[ci];
+                if (classGroup == null)
+                {
+                    Classes.RemoveAt(ci);
+                    changed = true;
+                    continue;
+                }
+
                 if (classGroup.Methods == null)
                 {
                     classGroup.Methods = new List<MethodTestGroup>();
+                    changed = true;
                     continue;
                 }
 
                 for (int mi = classGroup.Methods.Count - 1; mi >= 0; mi--)
                 {
                     var methodGroup = classGroup.Methods[mi];
+                    if (methodGroup == null)
+                    {
+                        classGroup.Methods.RemoveAt(mi);
+                        changed = true;
+                        continue;
+                    }
+
                     if (methodGroup.GeneratedTests == null)
                     {
                         methodGroup.GeneratedTests = new List<GeneratedTestData>();
+                        changed = true;
                         continue;
                     }
 
                     for (int i = methodGroup.GeneratedTests.Count - 1; i >= 0; i--)
                     {
                         var test = methodGroup.GeneratedTests[i];
+                        if (test == null)
+                        {
+                            methodGroup.GeneratedTests.RemoveAt(i);
+                            changed = true;
+                            continue;
+                        }
 
+                        bool connectedScript = false;
                         if (test.GeneratedTestScript == null && !string.IsNullOrEmpty(test.GeneratedTestFilePath))
                         {
-                            if (!File.Exists(test.GeneratedTestFilePath))
+                            if (TryGetTestAssetPath(test, out string testAssetPath))
                             {
-                                Debug.LogWarning($"[TestDatabase] O arquivo de teste '{test.GeneratedTestFilePath}' não foi encontrado. Removendo entrada órfã.");
-                                methodGroup.GeneratedTests.RemoveAt(i);
-                                needsSave = true;
-                                continue;
-                            }
-
-                            var scriptAsset = AssetDatabase.LoadAssetAtPath<MonoScript>(test.GeneratedTestFilePath);
-                            if (scriptAsset != null)
-                            {
-                                test.GeneratedTestScript = scriptAsset;
-                                needsSave = true;
+                                var scriptAsset = AssetDatabase.LoadAssetAtPath<MonoScript>(testAssetPath);
+                                if (scriptAsset != null)
+                                {
+                                    test.GeneratedTestScript = scriptAsset;
+                                    connectedScript = true;
+                                    changed = true;
+                                }
                             }
                         }
 
                         if (test.GeneratedTestScript != null)
                         {
+                            if ((connectedScript || test.LastTestModifiedUtcMs == 0) &&
+                                TryGetTestAssetPath(test, out string resolvedAssetPath) &&
+                                TryGetAbsoluteAssetPath(resolvedAssetPath, out string absoluteTestPath) &&
+                                File.Exists(absoluteTestPath))
+                            {
+                                try
+                                {
+                                    long testMtimeUtcMs = new DateTimeOffset(File.GetLastWriteTimeUtc(absoluteTestPath))
+                                        .ToUnixTimeMilliseconds();
+                                    if (testMtimeUtcMs > 0 && test.LastTestModifiedUtcMs != testMtimeUtcMs)
+                                    {
+                                        test.LastTestModifiedUtcMs = testMtimeUtcMs;
+                                        changed = true;
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    LaundryNDishes.Core.LnDLog.LogWarning($"[TestDatabase] Could not read test timestamp for '{resolvedAssetPath}': {ex.Message}");
+                                }
+                            }
+
                             Type scriptType = test.GeneratedTestScript.GetClass();
                             if (scriptType != null)
                             {
                                 if (test.IndividualTests == null)
+                                {
                                     test.IndividualTests = new List<IndividualTestResult>();
+                                    changed = true;
+                                }
 
                                 string className = scriptType.FullName ?? scriptType.Name;
                                 var updatedList = new List<IndividualTestResult>();
@@ -392,6 +631,8 @@ namespace LaundryNDishes.Core
                                     var existingTest = test.IndividualTests.Find(it => it.MethodName == testName);
                                     if (existingTest != null)
                                     {
+                                        if (existingTest.FullName != fullName)
+                                            changed = true;
                                         existingTest.FullName = fullName;
                                         updatedList.Add(existingTest);
                                     }
@@ -403,12 +644,12 @@ namespace LaundryNDishes.Core
                                             FullName = fullName,
                                             Status = SingleTestStatus.Unknown
                                         });
-                                        needsSave = true;
+                                        changed = true;
                                     }
                                 }
 
                                 if (test.IndividualTests.Count != updatedList.Count)
-                                    needsSave = true;
+                                    changed = true;
 
                                 test.IndividualTests = updatedList;
                             }
@@ -418,23 +659,58 @@ namespace LaundryNDishes.Core
                     if (methodGroup.GeneratedTests.Count == 0)
                     {
                         classGroup.Methods.RemoveAt(mi);
-                        needsSave = true;
+                        changed = true;
                     }
                 }
 
                 if (classGroup.Methods.Count == 0)
                 {
                     Classes.RemoveAt(ci);
-                    needsSave = true;
+                    changed = true;
                 }
             }
 
-            if (needsSave)
+            if (changed)
             {
-                EditorUtility.SetDirty(this);
-                AssetDatabase.SaveAssets();
-                Debug.Log("[TestDatabase] Referências de scripts recém-gerados foram conectadas com sucesso!");
+                LaundryNDishes.Core.LnDLog.Log("[TestDatabase] Referências e timestamps dos scripts de teste foram sincronizados.");
             }
+
+            return changed;
+        }
+
+        private static bool AssetFileExists(string assetPath)
+        {
+            return TryGetAbsoluteAssetPath(assetPath, out string absolutePath) && File.Exists(absolutePath);
+        }
+
+        private static bool TryGetAbsoluteAssetPath(string assetPath, out string absolutePath)
+        {
+            absolutePath = string.Empty;
+            if (string.IsNullOrWhiteSpace(assetPath)) return false;
+
+            try
+            {
+                string projectRoot = GetProjectRoot();
+                string normalizedPath = assetPath.Replace('\\', '/');
+                string fullPath = Path.GetFullPath(Path.IsPathRooted(normalizedPath)
+                    ? normalizedPath
+                    : Path.Combine(projectRoot, normalizedPath.Replace('/', Path.DirectorySeparatorChar)));
+                string assetsRoot = Path.GetFullPath(Application.dataPath)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!fullPath.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase)) return false;
+
+                absolutePath = fullPath;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string GetProjectRoot()
+        {
+            return Path.GetFullPath(Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath);
         }
 
         #endregion

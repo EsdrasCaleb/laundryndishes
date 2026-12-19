@@ -84,7 +84,7 @@ namespace LaundryNDishes.Core
                 LnDConfig.instance.Save();
                 NotifyChange();
             }
-            catch (Exception e) { Debug.LogError($"[LnD Downloader] Delete model failed: {e.Message}"); }
+            catch (Exception e) { LnDLog.LogError($"[LnD Downloader] Delete model failed: {e.Message}"); }
         }
 
         #endregion

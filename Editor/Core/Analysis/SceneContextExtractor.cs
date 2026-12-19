@@ -65,7 +65,7 @@ namespace LaundryNDishes.Core
                 {
                     if (EditorApplication.isPlaying)
                     {
-                        Debug.LogWarning($"[LnD] Não foi possível abrir '{normalizedPath}' para snapshot durante Play Mode.");
+                        LnDLog.LogWarning($"[LnD] Não foi possível abrir '{normalizedPath}' para snapshot durante Play Mode.");
                         return null;
                     }
 
@@ -85,7 +85,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[LnD] Falha ao extrair snapshot da cena '{normalizedPath}': {ex.Message}");
+                LnDLog.LogWarning($"[LnD] Falha ao extrair snapshot da cena '{normalizedPath}': {ex.Message}");
                 return null;
             }
             finally

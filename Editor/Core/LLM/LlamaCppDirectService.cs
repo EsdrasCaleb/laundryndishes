@@ -23,9 +23,9 @@ namespace LaundryNDishes.Core
                     NativeLibraryConfig.All.WithLogCallback((level, message) =>
                     {
                         if (level == LLamaLogLevel.Error)
-                            Debug.LogError($"[LLama C++ Native] {message}");
+                            LnDLog.LogError($"[LLama C++ Native] {message}");
                         else if (message.Contains("load") || message.Contains("eval"))
-                            Debug.Log($"<color=cyan>[LLama C++ Native] {message.Trim()}</color>");
+                            LnDLog.Log($"<color=cyan>[LLama C++ Native] {message.Trim()}</color>");
                     });
                     _nativeLogConfigured = true;
                 }
@@ -34,7 +34,7 @@ namespace LaundryNDishes.Core
 
             try
             {
-                if (debug) Debug.Log("<color=yellow>[LnD] Iniciando carregamento do modelo na memória RAM...</color>");
+                if (debug) LnDLog.Log("<color=yellow>[LnD] Iniciando carregamento do modelo na memória RAM...</color>");
 
                 return await Task.Run<LLMResponse>(async () =>
                 {
@@ -81,7 +81,7 @@ namespace LaundryNDishes.Core
                     var samplingParams = new DefaultSamplingPipeline { Temperature = requestData.Temperature };
                     var inferenceParams = new InferenceParams { MaxTokens = requestData.MaxTokens, SamplingPipeline = samplingParams };
 
-                    if (debug) Debug.Log("<color=yellow>[LnD] Lendo prompt de Sistema e Usuário na CPU...</color>");
+                    if (debug) LnDLog.Log("<color=yellow>[LnD] Lendo prompt de Sistema e Usuário na CPU...</color>");
 
                     var sb = new StringBuilder();
                     var responseStream = session.ChatAsync(mensagemGatilho, inferenceParams, cancellationToken);
@@ -114,7 +114,7 @@ namespace LaundryNDishes.Core
 
                     if (debug && lineBuffer.Length > 0)
                     {
-                        Debug.Log($"<color=white>[LnD AI]: {lineBuffer.ToString()}</color>");
+                        LnDLog.Log($"<color=white>[LnD AI]: {lineBuffer.ToString()}</color>");
                     }
 
                     string outputText = sb.ToString();
@@ -134,16 +134,16 @@ namespace LaundryNDishes.Core
             }
             catch (OperationCanceledException)
             {
-                Debug.LogWarning("[LnD] A geração de testes foi cancelada pelo usuário. Memória liberada.");
+                LnDLog.LogWarning("[LnD] A geração de testes foi cancelada pelo usuário. Memória liberada.");
                 return new LLMResponse { Success = false, ErrorMessage = "Geração cancelada pelo usuário." };
             }
             catch (Exception ex)
             {
                 if (ex.InnerException != null)
                 {
-                    Debug.LogError($"[LnD] Erro Nativo Detalhado: {ex.InnerException.Message}\n{ex.InnerException.StackTrace}");
+                    LnDLog.LogError($"[LnD] Erro Nativo Detalhado: {ex.InnerException.Message}\n{ex.InnerException.StackTrace}");
                 }
-                Debug.LogError($"Erro na inferência local: {ex.Message}");
+                LnDLog.LogError($"Erro na inferência local: {ex.Message}");
                 return new LLMResponse { Success = false, ErrorMessage = ex.Message };
             }
         }

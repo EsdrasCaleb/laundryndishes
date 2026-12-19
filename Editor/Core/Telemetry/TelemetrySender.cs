@@ -54,6 +54,14 @@ namespace LaundryNDishes.Core
                 {
                     ct.ThrowIfCancellationRequested();
 
+                    bool telemetryAllowed = false;
+                    await RunOnMainThreadAsync(() =>
+                    {
+                        var config = LnDConfig.instance;
+                        telemetryAllowed = config != null && config.HasTelemetryConsent;
+                    }, ct);
+                    if (!telemetryAllowed) return false;
+
                     int count = Math.Min(BatchSize, events.Count - i);
                     var chunk = events.GetRange(i, count);
 
@@ -80,7 +88,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[TelemetrySender] Falha ao enviar lote: {ex.Message}");
+                LnDLog.LogWarning($"[TelemetrySender] Falha ao enviar lote: {ex.Message}");
                 ApplyBackoff();
                 InvokeBatchCompletedOnMainThread(totalSent, false);
                 return false;
@@ -103,7 +111,7 @@ namespace LaundryNDishes.Core
                 id = Guid.NewGuid().ToString("N"),
                 installationId = installationId,
                 unityVersion = Application.unityVersion,
-                pluginVersion = "1.0.0",
+                pluginVersion = TelemetryEvent.CurrentPluginVersion,
                 action = "TelemetryDeleted",
                 status = "REQUESTED",
                 server = "-",
@@ -192,7 +200,7 @@ namespace LaundryNDishes.Core
             if (DateTime.UtcNow < _nextAllowedRunUtc) return;
 
             var config = LnDConfig.instance;
-            if (config == null || !config.TelemetryEnabled) return;
+            if (config == null || !config.HasTelemetryConsent) return;
             if (!TelemetryQueue.HasPendingData())
             {
                 _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
@@ -233,7 +241,7 @@ namespace LaundryNDishes.Core
                         try
                         {
                             var config = LnDConfig.instance;
-                            if (config == null || !config.TermsShown || !config.TelemetryEnabled)
+                            if (config == null || !config.HasTelemetryConsent)
                                 return;
 
                             telemetryAllowed = true;
@@ -278,7 +286,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[TelemetrySender] Falha no flush em background: {ex.Message}");
+                LnDLog.LogWarning($"[TelemetrySender] Falha no flush em background: {ex.Message}");
                 ApplyBackoff();
                 InvokeBatchCompletedOnMainThread(totalSent, false);
                 return false;
@@ -299,7 +307,7 @@ namespace LaundryNDishes.Core
                     id = Guid.NewGuid().ToString("N"),
                     installationId = installationId,
                     unityVersion = Application.unityVersion,
-                    pluginVersion = "1.0.0",
+                    pluginVersion = TelemetryEvent.CurrentPluginVersion,
                     action = "TelemetryDeleted",
                     status = "REQUESTED",
                     server = "-",
@@ -320,6 +328,13 @@ namespace LaundryNDishes.Core
 
         private static async Task<bool> PostBatchAsync(List<TelemetryEvent> batch, CancellationToken ct)
         {
+            foreach (var ev in batch)
+            {
+                if (ev == null) continue;
+                TelemetryPrivacy.HashIdentifiers(ev);
+                ev.pluginVersion = TelemetryEvent.CurrentPluginVersion;
+            }
+
             var wrapper = new TelemetryBatchPayload { events = batch };
             string json = JsonUtility.ToJson(wrapper);
 
@@ -330,8 +345,20 @@ namespace LaundryNDishes.Core
                 return false;
 
             string body = await response.Content.ReadAsStringAsync();
-            return !string.IsNullOrEmpty(body) && body.Contains("\"result\":\"success\"") ||
-                   (!string.IsNullOrEmpty(body) && body.Contains("\"success\""));
+            if (string.IsNullOrWhiteSpace(body))
+                return false;
+
+            try
+            {
+                var result = JsonUtility.FromJson<TelemetryResponse>(body);
+                return result != null && (
+                    string.Equals(result.result, "success", StringComparison.OrdinalIgnoreCase) ||
+                    result.success);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void ApplyBackoff()
@@ -378,6 +405,13 @@ namespace LaundryNDishes.Core
         private class TelemetryBatchPayload
         {
             public List<TelemetryEvent> events;
+        }
+
+        [Serializable]
+        private class TelemetryResponse
+        {
+            public string result;
+            public bool success;
         }
     }
 }

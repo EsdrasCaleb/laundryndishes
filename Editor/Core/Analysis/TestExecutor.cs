@@ -20,7 +20,7 @@ namespace LaundryNDishes.Core
         {
             if (CurrentState != State.Idle)
             {
-                Debug.LogWarning("[TestExecutor] Já está em execução.");
+                LnDLog.LogWarning("[TestExecutor] Já está em execução.");
                 return;
             }
 
@@ -48,7 +48,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogException(ex);
+                LnDLog.LogException(ex);
                 TestResult = (false, 0, 0);
             }
             finally
@@ -57,11 +57,52 @@ namespace LaundryNDishes.Core
             }
         }
         
-        public async Task RunBatch(string assemblyName, List<GeneratedTestData> testDataList, TestMode mode)
+        public async Task RunGeneratedTestsAsync(IEnumerable<GeneratedTestData> generatedTests)
         {
-            if (CurrentState != State.Idle || testDataList == null || testDataList.Count == 0)
+            if (CurrentState != State.Idle)
+            {
+                LnDLog.LogWarning("[TestExecutor] Já está em execução.");
                 return;
+            }
 
+            var tests = generatedTests?.Where(test => test != null && test.GeneratedTestScript != null)
+                .Distinct()
+                .ToList() ?? new List<GeneratedTestData>();
+            if (tests.Count == 0) return;
+
+            var config = LnDConfig.instance;
+            CurrentState = State.Running;
+            try
+            {
+                await RunConfiguredBatchAsync(
+                    tests.Where(test => test.IsEditMode).ToList(),
+                    config?.EditorTestAssembly != null ? config.EditorTestAssembly.name : null,
+                    TestMode.EditMode);
+                await RunConfiguredBatchAsync(
+                    tests.Where(test => !test.IsEditMode).ToList(),
+                    config?.PlayModeTestAssembly != null ? config.PlayModeTestAssembly.name : null,
+                    TestMode.PlayMode);
+            }
+            finally
+            {
+                CurrentState = State.Finished;
+            }
+        }
+
+        private async Task RunConfiguredBatchAsync(List<GeneratedTestData> tests, string assemblyName, TestMode mode)
+        {
+            if (tests.Count == 0) return;
+            if (string.IsNullOrEmpty(assemblyName))
+            {
+                LnDLog.LogWarning($"[TestExecutor] No {mode} test assembly is configured; that batch was not run.");
+                return;
+            }
+
+            await RunBatchCoreAsync(assemblyName, tests, mode);
+        }
+
+        private async Task RunBatchCoreAsync(string assemblyName, List<GeneratedTestData> testDataList, TestMode mode)
+        {
             var targetClassNames = new HashSet<string>();
             var testMethodFullNames = new List<string>();
 
@@ -72,14 +113,13 @@ namespace LaundryNDishes.Core
                 targetClassNames.Add(cls);
 
                 if (td.IndividualTests != null && td.IndividualTests.Count > 0)
-                    testMethodFullNames.AddRange(td.IndividualTests.Select(it => it.FullName));
+                    testMethodFullNames.AddRange(td.IndividualTests.Where(test => test != null).Select(test => test.FullName));
                 else
                     testMethodFullNames.Add(cls);
             }
 
             if (testMethodFullNames.Count == 0) return;
 
-            CurrentState = State.Running;
             try
             {
                 var filter = new Filter
@@ -98,12 +138,8 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogException(ex);
+                LnDLog.LogException(ex);
                 TestResult = (false, 0, 0);
-            }
-            finally
-            {
-                CurrentState = State.Finished;
             }
         }
 
@@ -158,7 +194,9 @@ namespace LaundryNDishes.Core
                             var td = kvp.Data;
                             if (td.IndividualTests.Count == 0) continue;
 
+                            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                             td.WasExecuted = true;
+                            td.LastExecutionUtcMs = nowMs;
 
                             bool allFailedOnFirstExec =
                                 deleteOnFirstFail &&
@@ -175,6 +213,24 @@ namespace LaundryNDishes.Core
                                     filesToDelete.Add(path);
                             }
                         }
+                        foreach (var cg in db.Classes)
+                        {
+                            if (cg.Methods == null) continue;
+                            foreach (var mg in cg.Methods)
+                            {
+                                if (mg.IsPossiblyOutdated &&
+                                    mg.HasExecutedAllSinceSutUpdate &&
+                                    mg.GeneratedTests != null &&
+                                    mg.GeneratedTests.Count > 0 &&
+                                    mg.GeneratedTests.All(td => td != null &&
+                                        td.IndividualTests != null &&
+                                        td.IndividualTests.Count > 0 &&
+                                        td.IndividualTests.All(test => test.Status == SingleTestStatus.Passed)))
+                                {
+                                    mg.IsPossiblyOutdated = false;
+                                }
+                            }
+                        }
 
                         EditorUtility.SetDirty(db);
                         AssetDatabase.SaveAssets();
@@ -182,7 +238,7 @@ namespace LaundryNDishes.Core
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError($"[TestExecutor] Erro ao salvar telemetria no banco: {ex.Message}");
+                    LnDLog.LogError($"[TestExecutor] Erro ao salvar telemetria no banco: {ex.Message}");
                 }
 
                 bool passed = result.PassCount > 0 && result.FailCount == 0 && result.InconclusiveCount == 0;
@@ -266,7 +322,7 @@ namespace LaundryNDishes.Core
                     {
                         if (!string.IsNullOrEmpty(path) && AssetDatabase.LoadMainAssetAtPath(path) != null)
                         {
-                            Debug.LogWarning($"[TestExecutor] Removendo teste que falhou na primeira execução: '{path}'");
+                            LnDLog.LogWarning($"[TestExecutor] Removendo teste que falhou na primeira execução: '{path}'");
                             AssetDatabase.DeleteAsset(path); // DatabaseJanitor limpa o TestDatabase e enfileira TestDeleted
                         }
                     }

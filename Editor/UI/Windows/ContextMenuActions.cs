@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using LaundryNDishes.Core;
 using UnityEditor;
 using UnityEngine;
 
@@ -6,8 +7,8 @@ namespace LaundryNDishes.UI
 {
     public static class ContextMenuActions
     {
-        private const string ASSETS_MENU_PATH = "Assets/LnD/Generate Automated Tests";
-        private const string GAMEOBJECT_MENU_PATH = "GameObject/LnD/Generate Automated Tests";
+        private const string ASSETS_MENU_PATH = "Assets/LnD Test Generation";
+        private const string GAMEOBJECT_MENU_PATH = "GameObject/LnD Test Generation";
 
         [MenuItem(ASSETS_MENU_PATH, false, 1000)]
         [MenuItem(GAMEOBJECT_MENU_PATH, false, 10)]
@@ -22,7 +23,7 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                Debug.LogWarning("[LnD] Nenhum script C# válido foi encontrado na seleção atual.");
+                LnDLog.LogWarning("[LnD] Nenhum script C# válido foi encontrado na seleção atual.");
             }
         }
 

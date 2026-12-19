@@ -46,7 +46,7 @@ namespace LaundryNDishes.Core
             {
                 EditorUtility.SetDirty(db);
                 AssetDatabase.SaveAssets();
-                Debug.Log("[LnD] TestDatabase atualizado com os resultados da última execução de testes!");
+                LnDLog.Log("[LnD] TestDatabase atualizado com os resultados da última execução de testes!");
             }
         }
 

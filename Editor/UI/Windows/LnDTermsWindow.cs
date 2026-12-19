@@ -6,7 +6,7 @@ namespace LaundryNDishes.UI
 {
     public class LnDTermsWindow : EditorWindow
     {
-        //[MenuItem("Window/Laundry & Dishes/Research Terms & Consent")]
+
         public static void ShowWindow()
         {
             var window = GetWindow<LnDTermsWindow>(true, "Research Consent Form (RCLE)", true);
@@ -49,7 +49,7 @@ namespace LaundryNDishes.UI
             EditorGUILayout.BeginVertical(GUILayout.Width(480));
 
             // Cabeçalho
-            EditorGUILayout.LabelField("LAUNDRY & DISHES – Academic Research", titleStyle);
+            EditorGUILayout.LabelField("LnD Test Generation– Academic Research", titleStyle);
             EditorGUILayout.Space(5);
 
             // Introdução
@@ -167,7 +167,7 @@ namespace LaundryNDishes.UI
                 config.TelemetryEnabled = false;
                 config.TermsShown = true;
                 config.Save();
-                Debug.Log("[LnD Telemetry] User declined research participation.");
+                LnDLog.Log("[LnD Telemetry] User declined research participation.");
                 Close();
             }
 
@@ -185,3 +185,4 @@ namespace LaundryNDishes.UI
         }
     }
 }
+

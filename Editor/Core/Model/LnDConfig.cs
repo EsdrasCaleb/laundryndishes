@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Serialization;
 
 namespace LaundryNDishes.Core
 {
@@ -34,12 +35,11 @@ namespace LaundryNDishes.Core
         // --- PROPRIEDADE DE ISOLAÇÃO ---
         [SerializeField] private bool useProjectSettingsOnly = false;
 
-        // Campo para salvar a API Key no arquivo .asset CASO o EditorPrefs esteja desativado
-        [SerializeField] private string llmApiKey = string.Empty;
+        [NonSerialized] private string llmApiKey = string.Empty;
 
-        [SerializeField] private LLMProviderType providerType = LLMProviderType.OpenAIRestServer;
-        [SerializeField] private string llmServerUrl = "";
-        [SerializeField] private string llmModel = "";
+        [NonSerialized] private LLMProviderType providerType = LLMProviderType.OpenAIRestServer;
+        [NonSerialized] private string llmServerUrl = "";
+        [NonSerialized] private string llmModel = "";
         [SerializeField] private int minRequestIntervalMs = 0;
         [SerializeField] private string ggufModelFile = "";
         [SerializeField] private string onnxModelPath = "";
@@ -61,7 +61,7 @@ namespace LaundryNDishes.Core
         [SerializeField] private int maxLoopOfTestEnhancement = 3;
         [SerializeField] private bool enableIntentionPrompt = true;
         [SerializeField] private bool enableTestCase = true;
-        [SerializeField] private bool showAllLLmComm = true;
+        [SerializeField, FormerlySerializedAs("showAllLLmComm")] private bool logActions = true;
         [SerializeField] private bool defaultTearDown = true;
         [SerializeField] private LlamaCppHardwareBackend activeHardwareBackend = LlamaCppHardwareBackend.CPU_AVX2;
         [SerializeField] private LlamaCppHardwareBackend detectedHardware;
@@ -96,7 +96,7 @@ namespace LaundryNDishes.Core
         public int MaxLoopOfTestEnhancement { get => maxLoopOfTestEnhancement; set => maxLoopOfTestEnhancement = value; }
         public bool EnableIntentionPrompt { get => enableIntentionPrompt; set => enableIntentionPrompt = value; }
         public bool EnableTestCase { get => enableTestCase; set => enableTestCase = value; }
-        public bool ShowAllLLmComm { get => showAllLLmComm; set => showAllLLmComm = value; }
+        public bool LogActions { get => logActions; set => logActions = value; }
         public bool DefaultTearDown { get => defaultTearDown; set => defaultTearDown = value; }
         public DefaultAsset CustomTemplatesFolder { get => customTemplatesFolder; set => customTemplatesFolder = value; }
         public TestDatabase ActiveDatabase { get => activeDatabase; private set => activeDatabase = value; }
@@ -161,7 +161,7 @@ namespace LaundryNDishes.Core
         }
         public bool TelemetryEnabled
         {
-            get => EditorPrefs.GetBool(GlobalPrefPrefix + "TelemetryEnabled", true);
+            get => EditorPrefs.GetBool(GlobalPrefPrefix + "TelemetryEnabled", false);
             set => EditorPrefs.SetBool(GlobalPrefPrefix + "TelemetryEnabled", value);
         }
         public bool BoostrapWizardShown
@@ -175,6 +175,8 @@ namespace LaundryNDishes.Core
             get => EditorPrefs.GetBool(GlobalPrefPrefix + "TermsShown", false);
             set => EditorPrefs.SetBool(GlobalPrefPrefix + "TermsShown", value);
         }
+
+        public bool HasTelemetryConsent => TermsShown && TelemetryEnabled;
        
         public AssemblyDefinitionAsset MainProjectAssembly { get => mainProjectAssembly; set => mainProjectAssembly = value; }
         public AssemblyDefinitionAsset PlayModeTestAssembly { get => playModeTestAssembly; set => playModeTestAssembly = value; }
@@ -201,6 +203,8 @@ namespace LaundryNDishes.Core
         // --- Ciclo de Vida Condicional ---
         private void OnEnable()
         {
+            LoadLlmConnectionFromEditorPrefs();
+
             if (!isInitialized)
             {
                 UpdateBestBackend();
@@ -218,10 +222,6 @@ namespace LaundryNDishes.Core
         /// </summary>
         private void LoadFromEditorPrefs()
         {
-            llmApiKey = EditorPrefs.GetString(GlobalPrefPrefix + "LlmApiKey", llmApiKey);
-            providerType = (LLMProviderType)EditorPrefs.GetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
-            llmServerUrl = EditorPrefs.GetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl);
-            llmModel = EditorPrefs.GetString(GlobalPrefPrefix + "LlmModel", llmModel);
             minRequestIntervalMs = EditorPrefs.GetInt(GlobalPrefPrefix + "MinRequestIntervalMs", minRequestIntervalMs);
             ggufModelFile = EditorPrefs.GetString(GlobalPrefPrefix + "GgufModelFile", ggufModelFile);
             onnxModelPath = EditorPrefs.GetString(GlobalPrefPrefix + "OnnxModelPath", onnxModelPath);
@@ -234,10 +234,21 @@ namespace LaundryNDishes.Core
             maxLoopOfTestEnhancement = EditorPrefs.GetInt(GlobalPrefPrefix + "MaxLoopOfTestEnhancement", maxLoopOfTestEnhancement);
             enableIntentionPrompt = EditorPrefs.GetBool(GlobalPrefPrefix + "EnableIntentionPrompt", enableIntentionPrompt);
             enableTestCase = EditorPrefs.GetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
-            showAllLLmComm = EditorPrefs.GetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
+            logActions = EditorPrefs.GetBool(
+                GlobalPrefPrefix + "LogActions",
+                EditorPrefs.GetBool(GlobalPrefPrefix + "ShowAllLLmComm", logActions)
+            );
             defaultTearDown = EditorPrefs.GetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
             testAfterGeneration = EditorPrefs.GetBool(GlobalPrefPrefix + "TestAfterGeneration", testAfterGeneration);
             deleteTestsThatFailInFirstExecution = EditorPrefs.GetBool(GlobalPrefPrefix + "DeleteTestsThatFailInFirstExecution", deleteTestsThatFailInFirstExecution);
+        }
+
+        private void LoadLlmConnectionFromEditorPrefs()
+        {
+            llmApiKey = EditorPrefs.GetString(GlobalPrefPrefix + "LlmApiKey", llmApiKey ?? string.Empty);
+            providerType = (LLMProviderType)EditorPrefs.GetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
+            llmServerUrl = EditorPrefs.GetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl ?? string.Empty);
+            llmModel = EditorPrefs.GetString(GlobalPrefPrefix + "LlmModel", llmModel ?? string.Empty);
         }
    
 
@@ -246,12 +257,13 @@ namespace LaundryNDishes.Core
         /// </summary>
         public void Save()
         {
+            EditorPrefs.SetString(GlobalPrefPrefix + "LlmApiKey", llmApiKey ?? string.Empty);
+            EditorPrefs.SetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
+            EditorPrefs.SetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl ?? string.Empty);
+            EditorPrefs.SetString(GlobalPrefPrefix + "LlmModel", llmModel ?? string.Empty);
+
             if (!useProjectSettingsOnly)
             {
-                EditorPrefs.SetString(GlobalPrefPrefix + "LlmApiKey", llmApiKey);
-                EditorPrefs.SetInt(GlobalPrefPrefix + "ProviderType", (int)providerType);
-                EditorPrefs.SetString(GlobalPrefPrefix + "LlmServerUrl", llmServerUrl);
-                EditorPrefs.SetString(GlobalPrefPrefix + "LlmModel", llmModel);
                 EditorPrefs.SetInt(GlobalPrefPrefix + "MinRequestIntervalMs", minRequestIntervalMs);
                 EditorPrefs.SetString(GlobalPrefPrefix + "GgufModelFile", ggufModelFile);
                 EditorPrefs.SetString(GlobalPrefPrefix + "OnnxModelPath", onnxModelPath);
@@ -264,7 +276,7 @@ namespace LaundryNDishes.Core
                 EditorPrefs.SetInt(GlobalPrefPrefix + "MaxLoopOfTestEnhancement", maxLoopOfTestEnhancement);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "EnableIntentionPrompt", enableIntentionPrompt);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "EnableTestCase", enableTestCase);
-                EditorPrefs.SetBool(GlobalPrefPrefix + "ShowAllLLmComm", showAllLLmComm);
+                EditorPrefs.SetBool(GlobalPrefPrefix + "LogActions", logActions);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "DefaultTearDown", defaultTearDown);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "TestAfterGeneration", testAfterGeneration);
                 EditorPrefs.SetBool(GlobalPrefPrefix + "DeleteTestsThatFailInFirstExecution", deleteTestsThatFailInFirstExecution);
@@ -308,6 +320,10 @@ namespace LaundryNDishes.Core
             public int maxLoopOfTestEnhancement;
             public bool enableIntentionPrompt;
             public bool enableTestCase;
+            public bool logActions;
+            public bool LogActions;
+            public bool showCommunications;
+            public bool ShowCommunications;
             public bool showAllLLmComm;
             public bool defaultTearDown;
             public string csvReportPath;
@@ -324,7 +340,7 @@ namespace LaundryNDishes.Core
         {
             if (string.IsNullOrEmpty(jsonFilePath) || !File.Exists(jsonFilePath))
             {
-                Debug.LogWarning($"[LnD Config] Arquivo JSON não encontrado: {jsonFilePath}");
+                LaundryNDishes.Core.LnDLog.LogWarning($"[LnD Config] Arquivo JSON não encontrado: {jsonFilePath}");
                 return false;
             }
 
@@ -350,7 +366,11 @@ namespace LaundryNDishes.Core
                     maxLoopOfTestEnhancement = maxLoopOfTestEnhancement,
                     enableIntentionPrompt = enableIntentionPrompt,
                     enableTestCase = enableTestCase,
-                    showAllLLmComm = showAllLLmComm,
+                    logActions = logActions,
+                    LogActions = logActions,
+                    showCommunications = logActions,
+                    ShowCommunications = logActions,
+                    showAllLLmComm = logActions,
                     defaultTearDown = defaultTearDown,
                     testAfterGeneration = testAfterGeneration,
                     deleteTestsThatFailInFirstExecution = deleteTestsThatFailInFirstExecution,
@@ -377,17 +397,36 @@ namespace LaundryNDishes.Core
                 maxLoopOfTestEnhancement = dto.maxLoopOfTestEnhancement;
                 enableIntentionPrompt = dto.enableIntentionPrompt;
                 enableTestCase = dto.enableTestCase;
-                showAllLLmComm = dto.showAllLLmComm;
+                if (jsonContent.Contains("\"LogActions\""))
+                {
+                    logActions = dto.LogActions;
+                }
+                else if (jsonContent.Contains("\"logActions\""))
+                {
+                    logActions = dto.logActions;
+                }
+                else if (jsonContent.Contains("\"ShowCommunications\""))
+                {
+                    logActions = dto.ShowCommunications;
+                }
+                else if (jsonContent.Contains("\"showCommunications\""))
+                {
+                    logActions = dto.showCommunications;
+                }
+                else if (jsonContent.Contains("\"showAllLLmComm\""))
+                {
+                    logActions = dto.showAllLLmComm;
+                }
                 defaultTearDown = dto.defaultTearDown;
                 testAfterGeneration = dto.testAfterGeneration;
                 deleteTestsThatFailInFirstExecution = dto.deleteTestsThatFailInFirstExecution;
 
-                Debug.Log($"[LnD Config] Configurações carregadas com sucesso de: {jsonFilePath}");
+                LaundryNDishes.Core.LnDLog.Log($"[LnD Config] Configurações carregadas com sucesso de: {jsonFilePath}");
                 return true;
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LnD Config] Erro ao carregar JSON '{jsonFilePath}': {ex.Message}");
+                LaundryNDishes.Core.LnDLog.LogError($"[LnD Config] Erro ao carregar JSON '{jsonFilePath}': {ex.Message}");
                 return false;
             }
         }
@@ -415,7 +454,7 @@ namespace LaundryNDishes.Core
         private void DetectBestBackend()
         {
 #if UNITY_EDITOR_OSX
-            Debug.Log("<color=green>[LnD Hardware] Plataforma macOS detectada. Ignorando checagens x86/Windows/Linux -> Selecionando Metal</color>");
+            LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Plataforma macOS detectada. Ignorando checagens x86/Windows/Linux -> Selecionando Metal</color>");
             // NOTA: Se o seu Enum usar outro nome para o Mac (ex: 'Metal' ou 'Mac'), altere aqui.
             DetectedHardware = LlamaCppHardwareBackend.MACOS; 
             return;
@@ -424,7 +463,7 @@ namespace LaundryNDishes.Core
             string gpuName = SystemInfo.graphicsDeviceName.ToLower();
             int vramMB = SystemInfo.graphicsMemorySize;
 
-            Debug.Log($"<color=cyan>[LnD Hardware] Analisando sistema: GPU '{SystemInfo.graphicsDeviceName}' ({SystemInfo.graphicsDeviceVendor}) com {vramMB}MB VRAM. CPU: '{SystemInfo.processorType}'</color>");
+            LaundryNDishes.Core.LnDLog.Log($"<color=cyan>[LnD Hardware] Analisando sistema: GPU '{SystemInfo.graphicsDeviceName}' ({SystemInfo.graphicsDeviceVendor}) com {vramMB}MB VRAM. CPU: '{SystemInfo.processorType}'</color>");
             
             const int MinVramThresholdMB = 2000;
 
@@ -443,12 +482,12 @@ namespace LaundryNDishes.Core
 
                     if (isOlderNvidia)
                     {
-                        Debug.Log("<color=green>[LnD Hardware] GPU NVIDIA antiga detectada -> Selecionando CUDA11</color>");
+                        LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] GPU NVIDIA antiga detectada -> Selecionando CUDA11</color>");
                         detectedHardware = LlamaCppHardwareBackend.CUDA11;
                     }
                     else
                     {
-                        Debug.Log("<color=green>[LnD Hardware] GPU NVIDIA detectada com VRAM suficiente -> Selecionando CUDA12</color>");
+                        LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] GPU NVIDIA detectada com VRAM suficiente -> Selecionando CUDA12</color>");
                         detectedHardware = LlamaCppHardwareBackend.CUDA12;
                     }
                     return; 
@@ -461,7 +500,7 @@ namespace LaundryNDishes.Core
             {
                 if (vramMB >= MinVramThresholdMB || vramMB == 0)
                 {
-                    Debug.Log("<color=green>[LnD Hardware] GPU AMD/Intel dedicada detectada -> Selecionando Vulkan de forma independente</color>");
+                    LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] GPU AMD/Intel dedicada detectada -> Selecionando Vulkan de forma independente</color>");
                     detectedHardware = LlamaCppHardwareBackend.Vulkan;
                     return; 
                 }
@@ -473,7 +512,7 @@ namespace LaundryNDishes.Core
 
             if (isArmArchitecture)
             {
-                Debug.Log("<color=yellow>[LnD Hardware] Arquitetura ARM detectada (Sem suporte a AVX). Pulando checagens x86 e selecionando CPU básico.</color>");
+                LaundryNDishes.Core.LnDLog.Log("<color=yellow>[LnD Hardware] Arquitetura ARM detectada (Sem suporte a AVX). Pulando checagens x86 e selecionando CPU básico.</color>");
                 detectedHardware = LlamaCppHardwareBackend.CPU;
                 return;
             }
@@ -483,26 +522,26 @@ namespace LaundryNDishes.Core
             {
                 if (IsProcessorFeaturePresent(PF_AVX512F_INSTRUCTIONS_AVAILABLE))
                 {
-                    Debug.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX-512 Suportado</color>");
+                    LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX-512 Suportado</color>");
                     detectedHardware = LlamaCppHardwareBackend.CPU_AVX512;
                     return;
                 }
                 if (IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE))
                 {
-                    Debug.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX2 Suportado</color>");
+                    LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX2 Suportado</color>");
                     detectedHardware = LlamaCppHardwareBackend.CPU_AVX2;
                     return;
                 }
                 if (IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE))
                 {
-                    Debug.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX Antigo Suportado</color>");
+                    LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Windows confirmou via Hardware: AVX Antigo Suportado</color>");
                     detectedHardware = LlamaCppHardwareBackend.CPU_AVX;
                     return;
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[LnD Hardware] Erro na API do Windows, usando string de segurança: {ex.Message}");
+                LaundryNDishes.Core.LnDLog.LogWarning($"[LnD Hardware] Erro na API do Windows, usando string de segurança: {ex.Message}");
             }
 #endif
 
@@ -517,26 +556,26 @@ namespace LaundryNDishes.Core
                     
                     if (cpuInfo.Contains("avx512"))
                     {
-                        Debug.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX-512 Suportado</color>");
+                        LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX-512 Suportado</color>");
                         detectedHardware = LlamaCppHardwareBackend.CPU_AVX512;
                         return;
                     }
                     if (cpuInfo.Contains("avx2"))
                     {
-                        Debug.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX2 Suportado</color>");
+                        LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX2 Suportado</color>");
                         detectedHardware = LlamaCppHardwareBackend.CPU_AVX2;
                         return;
                     }
                     if (cpuInfo.Contains("avx"))
                     {
-                        Debug.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX Antigo Suportado</color>");
+                        LaundryNDishes.Core.LnDLog.Log("<color=green>[LnD Hardware] Kernel Linux confirmou via cpuinfo: AVX Antigo Suportado</color>");
                         detectedHardware = LlamaCppHardwareBackend.CPU_AVX;
                         return;
                     }
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[LnD Hardware] Erro ao ler /proc/cpuinfo no Linux: {ex.Message}");
+                    LaundryNDishes.Core.LnDLog.LogWarning($"[LnD Hardware] Erro ao ler /proc/cpuinfo no Linux: {ex.Message}");
                 }
             }
 #endif
@@ -550,13 +589,13 @@ namespace LaundryNDishes.Core
             if (cpuName.Contains("ryzen") || cpuName.Contains("threadripper") || (cpuName.Contains("intel") && cpuName.Contains("core")))
             {
                 // Praticamente todo Ryzen e todo Intel Core moderno (Haswell+) suportam AVX2.
-                Debug.Log("<color=yellow>[LnD Hardware] Fallback de segurança de String acionado -> Selecionando AVX2 por compatibilidade padrão</color>");
+                LaundryNDishes.Core.LnDLog.Log("<color=yellow>[LnD Hardware] Fallback de segurança de String acionado -> Selecionando AVX2 por compatibilidade padrão</color>");
                 detectedHardware = LlamaCppHardwareBackend.CPU_AVX2;
                 return;
             }
 
             // Segurança máxima absoluta para hardware muito antigo
-            Debug.Log("<color=red>[LnD Hardware] CPU não identificada -> Selecionando CPU_AVX básico</color>");
+            LaundryNDishes.Core.LnDLog.Log("<color=red>[LnD Hardware] CPU não identificada -> Selecionando CPU_AVX básico</color>");
             detectedHardware = LlamaCppHardwareBackend.CPU_AVX;
         }
 

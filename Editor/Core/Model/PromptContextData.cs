@@ -64,6 +64,7 @@ namespace LaundryNDishes.Core
         public string Errors { get; set; }
         public string Extra { get; set; }
         public TestCaseData CurrentTestCase { get; set; }
+        public string ExistingTestCasesJson { get; set; }
         public string Improvements { get; set; }
 
         public string GetTestCaseKey()
@@ -102,6 +103,7 @@ namespace LaundryNDishes.Core
                 Errors = Errors,
                 Extra = Extra,
                 CurrentTestCase = CurrentTestCase != null ? CurrentTestCase.Clone() : null,
+                ExistingTestCasesJson = ExistingTestCasesJson,
                 Improvements = Improvements
             };
         }

@@ -54,7 +54,7 @@ namespace LaundryNDishes.Core
                 Prompt evaluationPrompt = _promptBuilder.BuildEvaluationPrompt(workingContext);
                 var evaluationRequest = new LLMRequestData(evaluationPrompt, _config, _config.CorrectionTemperature);
 
-                var evaluationResponse = await _llmService.GetResponseAsync(evaluationRequest, _config.ShowAllLLmComm, cancellationToken);
+                var evaluationResponse = await _llmService.GetResponseAsync(evaluationRequest, _config.LogActions, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (!evaluationResponse.Success || string.IsNullOrWhiteSpace(evaluationResponse.Content))
@@ -105,7 +105,7 @@ namespace LaundryNDishes.Core
                 Prompt refinementPrompt = _promptBuilder.BuildRefinementPrompt(workingContext);
                 var refinementRequest = new LLMRequestData(refinementPrompt, _config);
 
-                var refinementResponse = await _llmService.GetResponseAsync(refinementRequest, _config.ShowAllLLmComm, cancellationToken);
+                var refinementResponse = await _llmService.GetResponseAsync(refinementRequest, _config.LogActions, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (!refinementResponse.Success)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,6 +31,14 @@ namespace LaundryNDishes.Core
         public string ErrorMessage { get; set; }
     }
 
+    public class MethodGenerationResult
+    {
+        public int GeneratedCount { get; set; }
+        public bool SkippedExisting { get; set; }
+        public bool NoNewTestCases { get; set; }
+        public int FailedCount { get; set; }
+    }
+
     public class UnitTestGenerator
     {
         public enum GeneratingStep
@@ -42,6 +51,11 @@ namespace LaundryNDishes.Core
 
         public GeneratingStep CurrentStep { get; private set; } = GeneratingStep.Idle;
         public string GeneratedTestCode { get; private set; }
+        public int LastGeneratedCount { get; private set; }
+        public int CurrentTestCaseIndex { get; private set; }
+        public int TotalTestCases { get; private set; }
+        public string CurrentTestCaseLabel { get; private set; }
+        public float MethodProgress { get; private set; }
         public TestEnhancer Enhancer { get; }
         public BenchmarkReporter Reporter { get; }
 
@@ -51,6 +65,8 @@ namespace LaundryNDishes.Core
         private readonly SutContextAnalyzer _contextAnalyzer;
         private readonly TestCodePostProcessor _postProcessor;
         private readonly SceneContextExtractor _sceneContextExtractor;
+        private float _currentCaseProgressStart;
+        private float _currentCaseProgressSpan;
 
         public UnitTestGenerator(ILLMService llmService, LnDConfig config, BenchmarkReporter reporter = null)
         {
@@ -68,39 +84,134 @@ namespace LaundryNDishes.Core
 
         private void Log(string message)
         {
-            Debug.Log(message);
+            LnDLog.Log(message);
             OnProgressLog?.Invoke(message);
         }
 
         #region High-Level Pipelines
         
-        public async Task Generate(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken = default)
+        public async Task<MethodGenerationResult> Generate(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken = default)
         {
-            if (DoesTestExist(targetScript, context))
+            CurrentStep = GeneratingStep.Idle;
+            GeneratedTestCode = null;
+            LastGeneratedCount = 0;
+            CurrentTestCaseIndex = 0;
+            TotalTestCases = 0;
+            CurrentTestCaseLabel = string.Empty;
+            MethodProgress = 0f;
+            _currentCaseProgressStart = 0f;
+            _currentCaseProgressSpan = 0f;
+
+            var generationResult = new MethodGenerationResult();
+            var existingTests = TestDatabase.Instance?.FindGeneratedTestsForContext(targetScript, context, onlyValid: true)
+                                ?? new List<GeneratedTestData>();
+            if (existingTests.Count > 0 && !_config.EnableTestCase)
             {
                 Log("Teste ja existe exclua ele para gerar um novo");
-                return;
+                generationResult.SkippedExisting = true;
+                FinishMethodGeneration();
+                return generationResult;
             }
 
             PromptContextData workingContext = PrepareContext(targetScript, context);
+            var existingTestCaseIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var existingScenarioItems = new List<TestScenarioItem>();
+            foreach (GeneratedTestData existingTest in existingTests)
+            {
+                TestCaseData existingTestCase = existingTest?.testCase;
+                if (existingTestCase == null || !existingTestCase.HasContent) continue;
 
-            if (_config.EnableIntentionPrompt && string.IsNullOrEmpty(workingContext.Intention))
+                if (!string.IsNullOrWhiteSpace(existingTestCase.id))
+                    existingTestCaseIds.Add(existingTestCase.id.Trim());
+
+                existingScenarioItems.Add(new TestScenarioItem
+                {
+                    id = existingTestCase.id,
+                    title = existingTestCase.title,
+                    category = existingTestCase.category,
+                    preconditions = existingTestCase.preconditions != null ? new List<string>(existingTestCase.preconditions) : new List<string>(),
+                    actions = existingTestCase.actions != null ? new List<string>(existingTestCase.actions) : new List<string>(),
+                    expected_outcome = existingTestCase.expected_outcome != null ? new List<string>(existingTestCase.expected_outcome) : new List<string>()
+                });
+            }
+
+            workingContext.ExistingTestCasesJson = existingScenarioItems.Count > 0
+                ? JsonUtility.ToJson(new TestScenarioListWrapper { testCases = existingScenarioItems }, true)
+                : string.Empty;
+
+            var methodGroup = TestDatabase.Instance?.FindMethodGroup(targetScript, workingContext.TargetMethod);
+            long sutMtimeUtcMs = GetSutMtimeUtcMs(targetScript);
+            bool hasSavedIntention = methodGroup != null && !string.IsNullOrWhiteSpace(methodGroup.Intention);
+            bool sutChangedSinceGeneration = methodGroup == null || methodGroup.GeneratedAtUtcMs <= 0 ||
+                                            methodGroup.LastSutModifiedUtcMs > methodGroup.GeneratedAtUtcMs ||
+                                            sutMtimeUtcMs > methodGroup.GeneratedAtUtcMs;
+
+            CurrentStep = GeneratingStep.GettingIntention;
+            if (hasSavedIntention && !sutChangedSinceGeneration)
+            {
+                workingContext.Intention = methodGroup.Intention;
+                if (context != null) context.Intention = methodGroup.Intention;
+                Log("Reutilizando a intenção existente; o SUT não mudou desde a geração.");
+            }
+            else if (_config.EnableIntentionPrompt &&
+                     (string.IsNullOrEmpty(workingContext.Intention) || (hasSavedIntention && sutChangedSinceGeneration)))
             {
                 workingContext.Intention = await GetIntentionAsync(targetScript, workingContext, cancellationToken);
-                context.Intention = workingContext.Intention;
+                if (context != null) context.Intention = workingContext.Intention;
+            }
+            AdvanceProgress(0.08f);
+
+            List<TestCaseData> testCases = await ResolveTestCasesAsync(
+                targetScript,
+                workingContext,
+                existingTests.Count > 0,
+                existingTestCaseIds,
+                cancellationToken);
+            AdvanceProgress(0.15f);
+
+            if (existingTests.Count > 0 && testCases.Count == 0)
+            {
+                generationResult.NoNewTestCases = true;
+                FinishMethodGeneration();
+                return generationResult;
             }
 
-            List<TestCaseData> testCases = await ResolveTestCasesAsync(targetScript, workingContext, cancellationToken);
+            TotalTestCases = testCases.Count;
+            float caseSpan = testCases.Count > 0 ? 0.85f / testCases.Count : 0f;
 
-            foreach (TestCaseData testCase in testCases)
+            for (int tcIndex = 0; tcIndex < testCases.Count; tcIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                TestCaseData testCase = testCases[tcIndex];
+                CurrentTestCaseIndex = tcIndex + 1;
+                CurrentTestCaseLabel = testCase != null && testCase.HasContent
+                    ? testCase.GetDisplayTitle()
+                    : workingContext.TargetMethod;
+                _currentCaseProgressStart = 0.15f + tcIndex * caseSpan;
+                _currentCaseProgressSpan = caseSpan;
+
                 PromptContextData caseContext = workingContext.Clone();
                 caseContext.CurrentTestCase = testCase?.Clone();
-                await RunTestPipelineAsync(targetScript, caseContext, cancellationToken);
+                if (TestDatabase.Instance?.HasTest(targetScript, caseContext, matchAnyTestCaseWhenNull: false) == true)
+                {
+                    generationResult.SkippedExisting = true;
+                    Log($"Test case '{CurrentTestCaseLabel}' já existe neste contexto; ignorando.");
+                    AdvanceCaseProgress(1f);
+                    continue;
+                }
+
+                TestGenerationResult testResult = await RunTestPipelineAsync(targetScript, caseContext, cancellationToken);
+                if (testResult.Success)
+                    generationResult.GeneratedCount++;
+                else
+                    generationResult.FailedCount++;
             }
 
-            CurrentStep = GeneratingStep.Finished;
+            if (generationResult.GeneratedCount == 0 && generationResult.SkippedExisting)
+                generationResult.NoNewTestCases = true;
+
+            FinishMethodGeneration();
+            return generationResult;
         }
 
         public async Task<TestGenerationResult> RegenerateTestAsync(
@@ -238,6 +349,7 @@ namespace LaundryNDishes.Core
 
                 CurrentStep = GeneratingStep.CorrectingCode;
                 correctionsMade++;
+                AdvanceCaseProgress(0.65f + 0.15f * correctionsMade / Math.Max(1, _config.MaxCorrections));
                 Log($"4.{correctionsMade}. Corrigindo código de teste ({correctionsMade}/{_config.MaxCorrections})...");
 
                 workingContext.Code = currentCode;
@@ -285,7 +397,7 @@ namespace LaundryNDishes.Core
             var callWatch = Stopwatch.StartNew();
 
             cancellationToken.ThrowIfCancellationRequested();
-            var response = await _llmService.GetResponseAsync(request, _config.ShowAllLLmComm, cancellationToken);
+            var response = await _llmService.GetResponseAsync(request, _config.LogActions, cancellationToken);
             callWatch.Stop();
 
             if (response != null)
@@ -342,16 +454,18 @@ namespace LaundryNDishes.Core
             for (int i = 0; i < maxAttempts; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                attempts = i;
+                attempts = i + 1;
                 Reporter?.BeginAttempt();
 
                 try
                 {
+                    AdvanceCaseProgress(0.15f);
                     string candidateCode = await GenerateRawCodeAsync(targetContext, cancellationToken);
 
                     if (_config.MaxLoopOfTestEnhancement > 0)
                     {
                         CurrentStep = GeneratingStep.EnhancingCode;
+                        AdvanceCaseProgress(0.45f);
                         candidateCode = await Enhancer.EnhanceAsync(targetContext, candidateCode, cancellationToken);
                     }
 
@@ -368,6 +482,7 @@ namespace LaundryNDishes.Core
 
                     cancellationToken.ThrowIfCancellationRequested();
                     CurrentStep = GeneratingStep.SavingFile;
+                    AdvanceCaseProgress(0.85f);
                     string finalPath = SaveFinalTestFile(correction.Code, targetScript, targetContext, destinationFolder, out string finalCode);
                     cancellationToken.ThrowIfCancellationRequested();
                     UpdateTestDatabase(targetScript, targetContext, finalCode, finalPath);
@@ -395,6 +510,8 @@ namespace LaundryNDishes.Core
                         testId: finalPath
                     );
 
+                    AdvanceCaseProgress(1f);
+                    LastGeneratedCount++;
                     return successResult;
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && !cancellationToken.IsCancellationRequested)
@@ -427,24 +544,54 @@ namespace LaundryNDishes.Core
                 testId: string.Empty,
                 details: lastErrorMessage
             );
-            Reporter?.RecordCsvRow(targetContext, failureResult);
 
+            AdvanceCaseProgress(1f);
             return failureResult;
         }
 
-        private async Task<List<TestCaseData>> ResolveTestCasesAsync(MonoScript targetScript, PromptContextData context, CancellationToken cancellationToken)
+        private async Task<List<TestCaseData>> ResolveTestCasesAsync(
+            MonoScript targetScript,
+            PromptContextData context,
+            bool hasExistingTests,
+            HashSet<string> existingTestCaseIds,
+            CancellationToken cancellationToken)
         {
-            if (!_config.EnableTestCase) return new List<TestCaseData> { null };
+            if (!_config.EnableTestCase)
+            {
+                AdvanceProgress(0.15f);
+                return new List<TestCaseData> { null };
+            }
 
             try
             {
                 List<TestCaseData> cases = await GetTestCasesAsync(targetScript, context, null, cancellationToken);
-                if (cases != null && cases.Count > 0) return cases;
+                if (cases == null) cases = new List<TestCaseData>();
+
+                if (hasExistingTests)
+                {
+                    cases = cases.Where(testCase => testCase == null || string.IsNullOrWhiteSpace(testCase.id) ||
+                                                    !existingTestCaseIds.Contains(testCase.id.Trim())).ToList();
+                    if (cases.Count == 0)
+                    {
+                        Log("Nenhum novo test case necessário; os cenários relevantes já existem.");
+                        return cases;
+                    }
+
+                    return cases;
+                }
+
+                if (cases.Count > 0) return cases;
 
                 Log("Nenhum test case retornado; seguindo com geração padrão (sem test case específico).");
             }
             catch (Exception ex) when (!(ex is OperationCanceledException) && !cancellationToken.IsCancellationRequested)
             {
+                if (hasExistingTests)
+                {
+                    Log($"Falha ao gerar novos test cases ({ex.Message}); nenhum teste será gerado para evitar duplicação.");
+                    return new List<TestCaseData>();
+                }
+
                 Log($"Falha ao gerar test cases ({ex.Message}). Fazendo fallback para geração padrão.");
             }
 
@@ -463,12 +610,10 @@ namespace LaundryNDishes.Core
         private string GetDestinationFolder(bool isPureCSharp) =>
             isPureCSharp ? _config.EditorTestScriptsFolder : _config.PlayTestDestinationFolder;
 
-        private bool DoesTestExist(MonoScript targetScript, PromptContextData context) =>
-            TestDatabase.Instance != null && TestDatabase.Instance.HasTest(targetScript, context, matchAnyTestCaseWhenNull: true);
-
         private void UpdateTestDatabase(MonoScript targetScript, PromptContextData context, string generatedCode, string finalPath)
         {
             CurrentStep = GeneratingStep.UpdatingDatabase;
+            AdvanceCaseProgress(0.95f);
             Log("5. Atualizando o banco de dados...");
 
             var db = TestDatabase.Instance;
@@ -487,13 +632,52 @@ namespace LaundryNDishes.Core
             testEntry.GeneratedTestFilePath = finalPath;
             testEntry.PendingAutoRun = _config.TestAfterGeneration && Reporter == null;
 
+            var methodGroup = db.FindMethodGroup(targetScript, context.TargetMethod);
+            if (methodGroup != null && !string.IsNullOrWhiteSpace(context.Intention))
+                methodGroup.Intention = context.Intention;
+
+            long previousSutMtimeUtcMs = methodGroup?.LastSutModifiedUtcMs ?? 0;
+            bool hasUnexecutedOldTests = methodGroup != null && methodGroup.GeneratedTests != null &&
+                                         methodGroup.GeneratedTests.Any(test => test != null && test != testEntry &&
+                                             (previousSutMtimeUtcMs <= 0 || test.LastExecutionUtcMs < previousSutMtimeUtcMs));
+            bool hasUnresolvedSutChange = methodGroup != null &&
+                                         (methodGroup.IsPossiblyOutdated || methodGroup.LastSutModifiedUtcMs > methodGroup.GeneratedAtUtcMs);
+            bool preservePossiblyOutdated = hasUnresolvedSutChange && hasUnexecutedOldTests;
+            methodGroup?.MarkFreshlyGenerated(GetSutMtimeUtcMs(targetScript), preservePossiblyOutdated);
+
             Log($"Atualizando entrada no banco para o arquivo '{finalPath}'.");
-            EditorApplication.delayCall += () =>
+            EditorUtility.SetDirty(db);
+            AssetDatabase.SaveAssets();
+        }
+
+        private long GetSutMtimeUtcMs(MonoScript targetScript)
+        {
+            string targetAssetPath = targetScript != null ? AssetDatabase.GetAssetPath(targetScript) : string.Empty;
+            if (string.IsNullOrEmpty(targetAssetPath) || !File.Exists(targetAssetPath)) return 0;
+
+            try
             {
-                if (db == null) return;
-                EditorUtility.SetDirty(db);
-                AssetDatabase.SaveAssets();
-            };
+                return new DateTimeOffset(File.GetLastWriteTimeUtc(targetAssetPath)).ToUnixTimeMilliseconds();
+            }
+            catch (Exception ex)
+            {
+                LnDLog.LogWarning($"[UnitTestGenerator] Could not read SUT timestamp for '{targetAssetPath}': {ex.Message}");
+                return 0;
+            }
+        }
+
+        private void FinishMethodGeneration()
+        {
+            CurrentStep = GeneratingStep.Finished;
+            MethodProgress = 1f;
+        }
+
+        private void AdvanceProgress(float value) => MethodProgress = Mathf.Max(MethodProgress, Mathf.Clamp01(value));
+
+        private void AdvanceCaseProgress(float caseProgress)
+        {
+            if (_currentCaseProgressSpan <= 0f) return;
+            AdvanceProgress(_currentCaseProgressStart + _currentCaseProgressSpan * caseProgress);
         }
 
         private string SaveFinalTestFile(

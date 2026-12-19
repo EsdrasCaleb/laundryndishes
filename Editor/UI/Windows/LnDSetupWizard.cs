@@ -23,14 +23,13 @@ namespace LaundryNDishes.UI
         private SetupStep currentStep = SetupStep.FoldersAssemblies;
         private Vector2 _scrollPosition;
 
-        private const string FreeAiApiKeyUrl = "https://www.freeai.com/settings/api";
-        private const string DefaultServerUrl = "https://www.freeai.com/api/v1/chat/completions";
-        private const string DefaultModel = "auto/coding:free";
+        private const string NvidiaApiKeyUrl = "https://build.nvidia.com/settings/api-keys";
+        private const string DefaultServerUrl = "https://integrate.api.nvidia.com/v1/chat/completions";
+        private const string DefaultModel = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 
-        //[MenuItem("Window/Laundry & Dishes/Setup Wizard", true)]
         public static void ShowWindow()
         {
-            var window = GetWindow<LnDSetupWizard>(true, "Laundry & Dishes - Setup Wizard", true);
+            var window = GetWindow<LnDSetupWizard>(true, "LnD Test Generation - Setup Wizard", true);
             window.minSize = new Vector2(560, 520);
             window.maxSize = new Vector2(720, 780);
             window.Show();
@@ -39,12 +38,6 @@ namespace LaundryNDishes.UI
         private void OnEnable()
         {
             currentStep = SetupStep.FoldersAssemblies;
-
-            var config = LnDConfig.instance;
-            if (string.IsNullOrWhiteSpace(config.LlmServerUrl))
-                config.LlmServerUrl = DefaultServerUrl;
-            if (string.IsNullOrWhiteSpace(config.LlmModel))
-                config.LlmModel = DefaultModel;
         }
 
         private void OnGUI()
@@ -82,7 +75,7 @@ namespace LaundryNDishes.UI
         private void DrawHeaderTabs()
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            GUILayout.Label("Laundry & Dishes — Setup Configuration", EditorStyles.boldLabel);
+            GUILayout.Label("LnD Test Generation — Setup Configuration", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
 
             string[] tabNames =
@@ -159,19 +152,17 @@ namespace LaundryNDishes.UI
 
             if (config.ActiveDatabase == null)
             {
-                EditorGUILayout.HelpBox("No active Test Database linked. Create a new asset to resolve tracking initialization.", MessageType.Warning);
+                EditorGUILayout.HelpBox("No active Test Database linked. Create a new asset or associate an existing one.", MessageType.Warning);
+                EditorGUILayout.BeginHorizontal();
                 if (GUILayout.Button("✨ Create & Activate New Test Database", GUILayout.Height(35)))
                 {
                     CreateAndAssignNewDatabase(config);
                 }
-            }
-            else
-            {
-                string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
-                if (!string.IsNullOrEmpty(guid))
+                if (GUILayout.Button("Associate Existing Database", GUILayout.Height(35), GUILayout.Width(190)))
                 {
                     AssociateAvailableDatabase(config);
                 }
+                EditorGUILayout.EndHorizontal();
             }
         }
 
@@ -182,8 +173,9 @@ namespace LaundryNDishes.UI
             if (!string.IsNullOrEmpty(guid))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                var testDb = AssetDatabase.LoadAssetAtPath<LaundryNDishes.Core.TestDatabase>(path);
+                var testDb = AssetDatabase.LoadAssetAtPath<TestDatabase>(path);
                 config.SetActiveDatabase(testDb);
+                config.Save();
             }
         }
 
@@ -193,36 +185,34 @@ namespace LaundryNDishes.UI
             EditorGUILayout.LabelField("AI Model / LLM Provider Configuration", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
 
-            config.ProviderType = LLMProviderType.OpenAIRestServer;
-
-            EditorGUILayout.HelpBox("Powered by FreeAI (auto/coding:free). Create your free API token on FreeAI and paste it below. Local model execution is disabled in standard setup to prevent hardware strain.", MessageType.Info);
+            EditorGUILayout.HelpBox(
+                "Recommended: NVIDIA NIM (OpenAI-compatible endpoint). Existing settings are preserved unless you click \"Use NVIDIA NIM Defaults\".",
+                MessageType.Info);
 
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("🔑 Authentication Setup Steps:", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "1. Open your FreeAI API settings page.\n" +
-                "2. Create a new API token.\n" +
-                "3. Copy the token and paste it into the field below.",
+                "1. Open NVIDIA NIM API Keys.\n" +
+                "2. Generate an API key.\n" +
+                "3. Paste it below (stored locally in your Editor, not in ProjectSettings).",
                 EditorStyles.wordWrappedLabel);
             EditorGUILayout.Space(5);
 
             EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("🔑 Create FreeAI Token", GUILayout.Width(190)))
+            if (GUILayout.Button("🔑 Get NVIDIA NIM Key", GUILayout.Width(190)))
             {
-                Help.BrowseURL(FreeAiApiKeyUrl);
+                Help.BrowseURL(NvidiaApiKeyUrl);
             }
-            if (GUILayout.Button("Use FreeAI Defaults", GUILayout.Width(150)))
+            if (GUILayout.Button("Use NVIDIA NIM Defaults", GUILayout.Width(180)))
             {
-                config.LlmServerUrl = DefaultServerUrl;
-                config.LlmModel = DefaultModel;
-                config.Save();
-                GUI.FocusControl(null);
+                ApplyNvidiaNimDefaults(config);
             }
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.EndVertical();
 
             EditorGUILayout.Space(10);
-            config.LlmApiKey = EditorGUILayout.TextField("API Token (FreeAI)", config.LlmApiKey);
+            config.ProviderType = (LLMProviderType)EditorGUILayout.EnumPopup("Provider Type", config.ProviderType);
+            config.LlmApiKey = EditorGUILayout.PasswordField("API Token (NVIDIA NIM)", config.LlmApiKey);
             config.LlmServerUrl = EditorGUILayout.TextField("Endpoint URL", config.LlmServerUrl);
             config.LlmModel = EditorGUILayout.TextField("Model Identifier", config.LlmModel);
 
@@ -232,12 +222,21 @@ namespace LaundryNDishes.UI
             config.MaxTokens = EditorGUILayout.IntField("Max Generation Tokens", config.MaxTokens);
         }
 
+        private void ApplyNvidiaNimDefaults(LnDConfig config)
+        {
+            config.ProviderType = LLMProviderType.OpenAIRestServer;
+            config.LlmServerUrl = DefaultServerUrl;
+            config.LlmModel = DefaultModel;
+            config.Save();
+            GUI.FocusControl(null);
+        }
+
         private void DrawGenerationConfigStep()
         {
             var config = LnDConfig.instance;
 
             EditorGUILayout.LabelField("Test Generation Strategy", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Choose a quick preset to configure everything automatically, or fine-tune each option below.", MessageType.Info);
+            EditorGUILayout.HelpBox("Choose a quick preset only if you want to overwrite your current strategy, or edit fields below.", MessageType.Info);
 
             bool isQualityActive =
                 config.EnableIntentionPrompt &&
@@ -257,7 +256,7 @@ namespace LaundryNDishes.UI
 
             // --- QUICK PRESETS MENU ---
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("Quick Presets", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Quick Presets (Explicit Overwrite)", EditorStyles.boldLabel);
             EditorGUILayout.Space(4);
 
             EditorGUILayout.BeginHorizontal();
@@ -269,7 +268,7 @@ namespace LaundryNDishes.UI
             if (GUILayout.Button(
                 new GUIContent(
                     isQualityActive ? "✓ 🎯 Prioritize Quality" : "🎯 Prioritize Quality",
-                    "Enhancements: 3 | Corrections: 5 | Full Attempts: 5 | Enhanced Context: 3 | Intention & Test Cases: ON | Auto-Run: OFF"),
+                    "Enhancements: 3 | Corrections: 5 | Full Attempts: 5 | Enhanced Context: 3 | Intention & Test Cases: ON"),
                 GUILayout.Height(34)))
             {
                 ApplyQualityPreset(config);
@@ -281,7 +280,7 @@ namespace LaundryNDishes.UI
             if (GUILayout.Button(
                 new GUIContent(
                     isSpeedActive ? "✓ ⚡ Prioritize Speed" : "⚡ Prioritize Speed",
-                    "Enhancements: 0 | Corrections: 3 | Full Retries: 0 (1 attempt) | Enhanced Context: 0 | Intention & Test Cases: OFF | Auto-Run: OFF"),
+                    "Enhancements: 0 | Corrections: 3 | Full Retries: 0 (1 attempt) | Enhanced Context: 0 | Intention & Test Cases: OFF"),
                 GUILayout.Height(34)))
             {
                 ApplySpeedPreset(config);
@@ -292,7 +291,7 @@ namespace LaundryNDishes.UI
 
             EditorGUILayout.Space(4);
             EditorGUILayout.LabelField(
-                "• Quality: 3 enhancements, 5 corrections, 5 attempts, context depth 3, all stages ON.\n" +
+                "• Quality: 3 enhancements, 5 corrections, 5 attempts, context depth 3, intention and test cases ON.\n" +
                 "• Speed: intention, test cases, enhancements and context OFF; 3 corrections, 0 full retries (1 attempt).",
                 EditorStyles.miniLabel);
             EditorGUILayout.EndVertical();
@@ -383,7 +382,7 @@ namespace LaundryNDishes.UI
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Environment Summary Overview:", EditorStyles.boldLabel);
             EditorGUILayout.Space(5);
-            EditorGUILayout.LabelField($"• Provider Engine: {config.ProviderType} (FreeAI)");
+            EditorGUILayout.LabelField($"• Provider Engine: {config.ProviderType}");
             EditorGUILayout.LabelField($"• Endpoint URL: {config.LlmServerUrl}");
             EditorGUILayout.LabelField($"• Model Target: {config.LlmModel}");
             EditorGUILayout.LabelField($"• Tracking Database: {(config.ActiveDatabase != null ? config.ActiveDatabase.name : "Unassigned")}");
@@ -425,7 +424,7 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                if (GUILayout.Button("⚡ Quick Setup (FreeAI)", GUILayout.Height(30)))
+                if (GUILayout.Button("⚡ Quick Setup (Fill Missing Only)", GUILayout.Height(30)))
                 {
                     ExecuteQuickSetup();
                 }
@@ -449,22 +448,24 @@ namespace LaundryNDishes.UI
 
             AutoCreateMissingAssemblies(config);
 
-            string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
-            if (string.IsNullOrEmpty(guid))
+            if (config.ActiveDatabase == null)
             {
-                CreateAndAssignNewDatabase(config);
-            }
-            else
-            {
-                AssociateAvailableDatabase(config);
+                string guid = AssetDatabase.FindAssets("t:TestDatabase", new[] { "Assets" }).FirstOrDefault();
+                if (string.IsNullOrEmpty(guid))
+                    CreateAndAssignNewDatabase(config);
+                else
+                    AssociateAvailableDatabase(config);
             }
 
-            config.ProviderType = LLMProviderType.OpenAIRestServer;
-            config.LlmServerUrl = DefaultServerUrl;
-            config.LlmModel = DefaultModel;
+            if (string.IsNullOrWhiteSpace(config.LlmServerUrl))
+                config.LlmServerUrl = DefaultServerUrl;
+            if (string.IsNullOrWhiteSpace(config.LlmModel))
+                config.LlmModel = DefaultModel;
+
             config.Save();
 
-            Help.BrowseURL(FreeAiApiKeyUrl);
+            if (string.IsNullOrWhiteSpace(config.LlmApiKey))
+                Help.BrowseURL(NvidiaApiKeyUrl);
 
             currentStep = SetupStep.ModelConfig;
         }
@@ -481,7 +482,6 @@ namespace LaundryNDishes.UI
             config.SetActiveDatabase(newDb);
             config.Save();
             Repaint();
-            AssociateAvailableDatabase(config);
         }
 
         private void AutoCreateMissingAssemblies(LnDConfig config)

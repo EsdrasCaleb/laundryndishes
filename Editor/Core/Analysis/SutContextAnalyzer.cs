@@ -93,7 +93,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Roslyn] Falha ao reduzir código. Usando original. Erro: {ex.Message}");
+                LnDLog.LogWarning($"[Roslyn] Falha ao reduzir código. Usando original. Erro: {ex.Message}");
                 return tree.GetText().ToString();
             }
         }

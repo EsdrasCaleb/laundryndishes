@@ -58,6 +58,10 @@ namespace LaundryNDishes.UI
         private CancellationTokenSource _cts;
         private readonly List<string> _generationLogs = new List<string>();
         private Vector2 _logScrollPosition;
+        private int _currentMethodIndex;
+        private int _totalMethods;
+        private string _currentMethodName = string.Empty;
+        private float _maxOverallProgress;
 
         public static void OpenWindow(List<(MonoScript script, GameObject sourceGo)> targetData)
         {
@@ -258,12 +262,22 @@ namespace LaundryNDishes.UI
 
             if (_activeGenerator != null)
             {
-                stepProgress = (float)_activeGenerator.CurrentStep / (float)UnitTestGenerator.GeneratingStep.Finished;
+                float rawProgress = _totalMethods > 0
+                    ? ((_currentMethodIndex - 1) + _activeGenerator.MethodProgress) / _totalMethods
+                    : 0f;
+                stepProgress = Mathf.Min(rawProgress, 0.99f);
+                _maxOverallProgress = Mathf.Max(_maxOverallProgress, stepProgress);
                 stepName = _activeGenerator.CurrentStep.ToString();
             }
 
+            EditorGUILayout.LabelField($"Method {_currentMethodIndex}/{_totalMethods}: {_currentMethodName}");
             EditorGUILayout.LabelField($"Current Step: {stepName}");
-            EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), stepProgress, $"Progress: {Mathf.RoundToInt(stepProgress * 100)}%");
+            if (_activeGenerator != null && _activeGenerator.TotalTestCases > 0 && _activeGenerator.CurrentTestCaseIndex > 0)
+                EditorGUILayout.LabelField($"Test Case {_activeGenerator.CurrentTestCaseIndex}/{_activeGenerator.TotalTestCases}: {_activeGenerator.CurrentTestCaseLabel}");
+            else if (_activeGenerator != null && _activeGenerator.CurrentStep == UnitTestGenerator.GeneratingStep.GeneratingTestCases)
+                EditorGUILayout.LabelField("Generating test cases...");
+            EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), _maxOverallProgress,
+                $"{Mathf.RoundToInt(_maxOverallProgress * 100)}%");
 
             EditorGUILayout.Space(5);
 
@@ -311,10 +325,13 @@ namespace LaundryNDishes.UI
             {
                 foreach (var method in tab.Methods)
                 {
-                    EditorGUI.BeginDisabledGroup(method.HasExistingTest);
+                    bool canAddTestCases = LnDConfig.instance.EnableTestCase;
+                    EditorGUI.BeginDisabledGroup(method.HasExistingTest && !canAddTestCases);
 
-                    string displayName = method.HasExistingTest
-                        ? $"{method.Name} ({method.ExistingTestCount} test(s) for this context)"
+                    string displayName = method.HasExistingTest && canAddTestCases
+                        ? $"{method.Name} ({method.ExistingTestCount} test(s) — only new test cases)"
+                        : method.HasExistingTest
+                            ? $"{method.Name} ({method.ExistingTestCount} test(s) for this context)"
                         : method.Name;
 
                     method.IsSelected = EditorGUILayout.ToggleLeft(displayName, method.IsSelected);
@@ -328,7 +345,8 @@ namespace LaundryNDishes.UI
 
             if (GUILayout.Button("Generate Tests for Selected Methods", GUILayout.Height(30)))
             {
-                var methodsToGenerate = tab.Methods.Where(m => m.IsSelected && !m.HasExistingTest).ToList();
+                var config = LnDConfig.instance;
+                var methodsToGenerate = tab.Methods.Where(m => m.IsSelected && (!m.HasExistingTest || config.EnableTestCase)).ToList();
                 RunSequentialGeneration(methodsToGenerate, tab);
             }
         }
@@ -347,42 +365,91 @@ namespace LaundryNDishes.UI
             _generationLogs.Clear();
             _statusMessage = $"Iniciando geração em lote de {methodsToGenerate.Count} teste(s)...";
             _statusMessageType = MessageType.Info;
+            _currentMethodIndex = 0;
+            _totalMethods = methodsToGenerate.Count;
+            _currentMethodName = string.Empty;
+            _maxOverallProgress = 0f;
 
             _cts = new CancellationTokenSource();
+            CancellationToken cancellationToken = _cts.Token;
             Repaint();
 
+            int totalGenerated = 0;
+            int totalFailed = 0;
+            bool skippedExisting = false;
+            bool noNewTestCases = false;
+            UnitTestGenerator generator = null;
             try
             {
                 var config = LnDConfig.instance;
                 var llmService = config.GetCurrentService();
-                var generator = new UnitTestGenerator(llmService, config);
+                generator = new UnitTestGenerator(llmService, config);
 
                 _activeGenerator = generator;
                 _activeGenerator.OnProgressLog += HandleIncomingLog;
 
                 for (int i = 0; i < methodsToGenerate.Count; i++)
                 {
-                    if (_cts.Token.IsCancellationRequested) break;
+                    if (cancellationToken.IsCancellationRequested) break;
 
                     var methodInfo = methodsToGenerate[i];
+                    _currentMethodIndex = i + 1;
+                    _currentMethodName = methodInfo.Name;
                     _statusMessage = $"({i + 1}/{methodsToGenerate.Count}) Gerando teste para: {methodInfo.Name} [{methodInfo.Data.TargetMethod}]...";
 
                     Repaint();
 
-                    await generator.Generate(currentTab.TargetScript, methodInfo.Data, _cts.Token);
+                    MethodGenerationResult methodResult = await generator.Generate(currentTab.TargetScript, methodInfo.Data, cancellationToken);
+                    totalGenerated += methodResult.GeneratedCount;
+                    totalFailed += methodResult.FailedCount;
+                    skippedExisting |= methodResult.SkippedExisting;
+                    noNewTestCases |= methodResult.NoNewTestCases;
                 }
 
-                if (!_cts.Token.IsCancellationRequested)
+                if (totalGenerated > 0)
                 {
-                    _statusMessage = $"Processo finalizado! {methodsToGenerate.Count} teste(s) processados.";
+                    _statusMessage = $"Processo finalizado! {totalGenerated} novo(s) teste(s) salvo(s).";
                     _statusMessageType = MessageType.Info;
                 }
+                else if (cancellationToken.IsCancellationRequested)
+                {
+                    _statusMessage = "Geração cancelada antes de salvar novos testes.";
+                    _statusMessageType = MessageType.Warning;
+                }
+                else if (totalFailed > 0)
+                {
+                    _statusMessage = $"Nenhum teste novo foi salvo; {totalFailed} geração(ões) falharam. Verifique o log acima e o Console.";
+                    _statusMessageType = MessageType.Error;
+                }
+                else if (noNewTestCases)
+                {
+                    _statusMessage = "Nenhum novo test case necessário; os cenários relevantes já existem.";
+                    _statusMessageType = MessageType.Info;
+                }
+                else if (skippedExisting)
+                {
+                    _statusMessage = "Nenhum teste novo foi salvo; os testes existentes foram ignorados.";
+                    _statusMessageType = MessageType.Warning;
+                }
+                else
+                {
+                    _statusMessage = "Nenhum teste novo foi salvo.";
+                    _statusMessageType = MessageType.Info;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                totalGenerated += generator?.LastGeneratedCount ?? 0;
+                _statusMessage = totalGenerated > 0
+                    ? $"Geração cancelada após salvar {totalGenerated} novo(s) teste(s)."
+                    : "Geração cancelada antes de salvar novos testes.";
+                _statusMessageType = MessageType.Warning;
             }
             catch (Exception ex)
             {
                 _statusMessage = $"ERRO: {ex.Message}";
                 _statusMessageType = MessageType.Error;
-                Debug.LogError(ex);
+                LnDLog.LogError(ex);
             }
             finally
             {
@@ -390,11 +457,30 @@ namespace LaundryNDishes.UI
 
                 PopulateMethodListForTab(currentTab);
 
-                EditorApplication.delayCall += () =>
+                if (totalGenerated > 0)
                 {
-                    Debug.Log("[LnD] Forçando atualização do AssetDatabase para compilar novos testes...");
-                    AssetDatabase.Refresh();
-                };
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (this == null) return;
+
+                        bool reload = EditorUtility.DisplayDialog(
+                            "Testes gerados",
+                            $"{totalGenerated} novo(s) teste(s) gerado(s). Deseja fazer Domain Reload agora e fechar a janela?",
+                            "Domain Reload e fechar",
+                            "Não fazer agora");
+                        if (reload)
+                        {
+                            Close();
+                            AssetDatabase.Refresh();
+                        }
+                        else
+                        {
+                            _statusMessage = $"{totalGenerated} novo(s) teste(s) salvo(s). Serão compilados no próximo Domain Reload ou Refresh manual.";
+                            _statusMessageType = MessageType.Info;
+                            Repaint();
+                        }
+                    };
+                }
             }
         }
 

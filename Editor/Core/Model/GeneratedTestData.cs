@@ -37,6 +37,14 @@ namespace LaundryNDishes.Core
 
         [Tooltip("Referência persistível ao GameObject de cena relacionado a este teste.")]
         public SceneObjectReference relatedObject;
+        [Tooltip("Momento (UTC ms) da última execução deste teste.")]
+        public long LastExecutionUtcMs;
+
+        [Tooltip("Momento (UTC ms) da última modificação detectada no arquivo de teste.")]
+        public long LastTestModifiedUtcMs;
+
+        public bool HasAnyFailure =>
+            IndividualTests != null && IndividualTests.Any(it => it != null && it.Status == SingleTestStatus.Failed);
 
         public bool PendingAutoRun;
         public int numberOfTests => IndividualTests != null ? IndividualTests.Count : 0;

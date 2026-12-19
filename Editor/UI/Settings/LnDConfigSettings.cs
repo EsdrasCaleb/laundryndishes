@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Threading;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using LaundryNDishes.Core;
@@ -11,34 +11,14 @@ namespace LaundryNDishes.UI
     {
         private static string _connectionTestResult = "Waiting for test...";
         private static bool _isTestingConnection = false;
+        private static int _cronHour = 3;
+        private static int _cronMinute = 0;
+        private static string _cronFeedback = string.Empty;
 
         // Controls the open/closed state of the shareable settings box
         private static bool _globalSettingsFoldout = true;
-        private static bool _isFlushingTelemetry = false;
-        private static string _telemetryFlushStatus = string.Empty;
-        // Ajuste para o método estático real que dispara a geração em lote no modo CLI
-        private const string CliExecuteMethod = "LaundryNDishes.Core.LnDCliRunner.RunProjectTests";
+        private const string CliExecuteMethod = "LaundryNDishes.Core.LndCommandLineInterface.GenerateProjectTests";
         private static string _cliCopyFeedback = string.Empty;
-
-        private static async void FlushTelemetryNow()
-        {
-            _isFlushingTelemetry = true;
-            _telemetryFlushStatus = "Sending pending events...";
-            try
-            {
-                bool ok = await TelemetrySender.FlushPendingAsync();
-                _telemetryFlushStatus = ok ? "Flush completed." : "Flush failed or nothing pending.";
-            }
-            catch (Exception ex)
-            {
-                _telemetryFlushStatus = $"Flush error: {ex.Message}";
-            }
-            finally
-            {
-                _isFlushingTelemetry = false;
-                // Repaint da janela de Project Settings se aberta
-            }
-        }
 
         // Instância estática do nosso downloader de backend
         private LlamaCppBackendDownloader _backendDownloader;
@@ -48,7 +28,7 @@ namespace LaundryNDishes.UI
         [SettingsProvider]
         public static SettingsProvider CreateSettingsProvider()
         {
-            var provider = new LnDConfigSettings("Project/Laundry & Dishes", SettingsScope.Project);
+            var provider = new LnDConfigSettings("Project/LnD Test Generation", SettingsScope.Project);
             provider.keywords = new System.Collections.Generic.HashSet<string>(new[] { "LLM", "AI", "Test", "Wizard", "GGUF", "Llama" });
             return provider;
         }
@@ -61,7 +41,7 @@ namespace LaundryNDishes.UI
             // --------------------------------------------------------------------------
             // Start change detection and Undo tracking
             EditorGUI.BeginChangeCheck();
-            Undo.RecordObject(config, "Modify Laundry & Dishes Settings");
+            Undo.RecordObject(config, "Modify LnD's Settings");
 
             // Inicializa o downloader sob demanda e escuta o progresso para repintar a UI
             if (_backendDownloader == null)
@@ -74,16 +54,6 @@ namespace LaundryNDishes.UI
                     if (window != null) window.Repaint();
                 };
             }
-
-            EditorGUILayout.Space(5);
-
-            // --- SETUP WIZARD BUTTON ---
-            GUI.backgroundColor = new Color(0.2f, 0.6f, 1f); // Azul sutil
-            if (GUILayout.Button("Open Setup Wizard", GUILayout.Height(30)))
-            {
-                LnDSetupWizard.ShowWindow();
-            }
-            GUI.backgroundColor = Color.white; // Reseta a cor
 
             EditorGUILayout.Space(15);
             if (config.TermsShown)
@@ -128,39 +98,50 @@ namespace LaundryNDishes.UI
                     MessageType.Info
                 );
 
-                EditorGUILayout.BeginHorizontal();
-                GUI.enabled = config.TelemetryEnabled && !TelemetrySender.IsSending;
-                string flushLabel = _isFlushingTelemetry ? "Flushing..." : "Flush Telemetry Now";
-                if (GUILayout.Button(flushLabel, GUILayout.Width(150)))
-                {
-                    FlushTelemetryNow();
-                }
-                GUI.enabled = true;
-
-                if (!string.IsNullOrEmpty(_telemetryFlushStatus))
-                {
-                    EditorGUILayout.LabelField(_telemetryFlushStatus, EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndHorizontal();
                 EditorGUILayout.Space(10);
             }
+
+            // --- EDITOR-LOCAL LLM CONNECTION ---
+            EditorGUILayout.LabelField("LLM Connection (Editor Only)", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(
+                "Provider, server, model, and API token are stored only in this Editor's EditorPrefs and are never saved in the project. This is independent of the project-isolation setting below.",
+                MessageType.Info
+            );
+            config.ProviderType = (LLMProviderType)EditorGUILayout.EnumPopup("Connection Type", config.ProviderType);
+            if (config.ProviderType == LLMProviderType.OpenAIRestServer)
+            {
+                config.LlmServerUrl = EditorGUILayout.TextField("Server URL", config.LlmServerUrl);
+                config.LlmModel = EditorGUILayout.TextField("Model Name", config.LlmModel);
+                config.LlmApiKey = EditorGUILayout.PasswordField("API Key", config.LlmApiKey);
+
+                GUI.enabled = !_isTestingConnection;
+                if (GUILayout.Button("Test Connection")) TestConnection();
+                GUI.enabled = true;
+                EditorGUILayout.HelpBox(_connectionTestResult, MessageType.None);
+            }
+            else
+            {
+                EditorGUILayout.HelpBox("Direct Llama.cpp execution runs locally on your machine.", MessageType.Info);
+            }
+
+            EditorGUILayout.Space(15);
 
             // --- STORAGE SCOPE CONFIGURATION ---
             EditorGUILayout.LabelField("Storage Scope Configuration", EditorStyles.boldLabel);
 
             config.UseProjectSettingsOnly = EditorGUILayout.ToggleLeft(
                 new GUIContent("Isolate Settings to this Project Only",
-                "If checked, ignores the global machine EditorPrefs and saves everything (including API keys) strictly to the local ProjectSettings.asset file."),
+                "If checked, saves project settings locally instead of sharing them through EditorPrefs. LLM connection settings always stay in this Editor's EditorPrefs."),
                 config.UseProjectSettingsOnly
             );
 
             if (config.UseProjectSettingsOnly)
             {
-                EditorGUILayout.HelpBox("Isolated Mode Active: The settings contained in the box below belong solely and exclusively to this project.", MessageType.Info);
+                EditorGUILayout.HelpBox("Isolated Mode Active: Provider, server, model, and API token remain local to this Editor and are never saved in the project. Other settings below are isolated to this project.", MessageType.Info);
             }
             else
             {
-                EditorGUILayout.HelpBox("Global Mode Active: The settings contained in the box below are saved in EditorPrefs and will be shared with any other project opened on this machine.", MessageType.Warning);
+                EditorGUILayout.HelpBox("Global Mode Active: Other settings below are saved in EditorPrefs and shared with projects opened on this machine. Provider, server, model, and API token are also local to this Editor and are never saved in the project.", MessageType.Warning);
             }
 
             EditorGUILayout.Space(10);
@@ -187,17 +168,11 @@ namespace LaundryNDishes.UI
                     EditorGUILayout.HelpBox("No test database selected. Please assign one above or generate a new one via the Setup Wizard.", MessageType.Warning);
                 }
 
-                // --- LLM SETTINGS ---
-                EditorGUILayout.Space(15);
-                EditorGUILayout.LabelField("LLM Settings", EditorStyles.boldLabel);
-                config.ProviderType = (LLMProviderType)EditorGUILayout.EnumPopup("Connection Type", config.ProviderType);
-
                 switch (config.ProviderType)
                 {
                     case LLMProviderType.OpenAIRestServer:
-                        config.LlmServerUrl = EditorGUILayout.TextField("Server URL", config.LlmServerUrl);
-                        config.LlmModel = EditorGUILayout.TextField("Model Name", config.LlmModel);
-                        config.LlmApiKey = EditorGUILayout.PasswordField("API Key", config.LlmApiKey);
+                        EditorGUILayout.Space(15);
+                        EditorGUILayout.LabelField("Connection Throttling", EditorStyles.boldLabel);
                         config.MinRequestIntervalMs = Mathf.Max(0, EditorGUILayout.IntField(
                             new GUIContent("Min Request Interval (ms)", "Minimum time in milliseconds between the start of one request and the next (0 = disabled)."),
                             config.MinRequestIntervalMs
@@ -289,13 +264,6 @@ namespace LaundryNDishes.UI
                         break;
                 }
 
-                if (config.ProviderType == LLMProviderType.OpenAIRestServer)
-                {
-                    GUI.enabled = !_isTestingConnection;
-                    if (GUILayout.Button("Test Connection")) { TestConnection(); }
-                    GUI.enabled = true;
-                    EditorGUILayout.HelpBox(_connectionTestResult, MessageType.None);
-                }
                 // --- TOKEN USAGE ---
                 EditorGUILayout.Space(10);
                 EditorGUILayout.BeginHorizontal();
@@ -349,7 +317,7 @@ namespace LaundryNDishes.UI
                 GUI.enabled = true;
 
                 EditorGUILayout.Space(5);
-                config.ShowAllLLmComm = EditorGUILayout.Toggle("Show LLM Communications", config.ShowAllLLmComm);
+                config.LogActions = EditorGUILayout.Toggle("Log Actions", config.LogActions);
                 config.DefaultTearDown = EditorGUILayout.Toggle("Force Default TearDown", config.DefaultTearDown);
 
                 EditorGUILayout.Space(5);
@@ -378,7 +346,7 @@ namespace LaundryNDishes.UI
                 typeof(DefaultAsset),
                 false
             ) as DefaultAsset;
-            
+
             EditorGUILayout.Space(20);
             EditorGUILayout.LabelField("CLI / Batch Automation", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
@@ -386,6 +354,12 @@ namespace LaundryNDishes.UI
                 "Note: Close the Unity Editor before running this command on the same project.",
                 MessageType.Info
             );
+
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            bool hasGit = Directory.Exists(Path.Combine(projectRoot, ".git"));
+            string githubWorkflowsDir = Path.Combine(projectRoot, ".github", "workflows");
+            bool hasGithubCi = Directory.Exists(githubWorkflowsDir) && Directory.GetFiles(githubWorkflowsDir, "*.yml").Length > 0;
+            bool hasGitlabCi = File.Exists(Path.Combine(projectRoot, ".gitlab-ci.yml"));
 
             EditorGUILayout.BeginHorizontal();
             if (GUILayout.Button("Copy CLI Command for This OS", GUILayout.Height(26), GUILayout.Width(220)))
@@ -395,18 +369,69 @@ namespace LaundryNDishes.UI
                 _cliCopyFeedback = "Copied to clipboard!";
             }
 
+            using (new EditorGUI.DisabledScope(!hasGit))
+            {
+                string ciLabel = (hasGithubCi || hasGitlabCi) ? "Create CI (Existing Detected)" : "Create CI to Execute Tests";
+                if (GUILayout.Button(ciLabel, GUILayout.Height(26), GUILayout.Width(210)))
+                {
+                    ShowCreateCiMenu(projectRoot, hasGithubCi, hasGitlabCi);
+                }
+            }
+
             if (!string.IsNullOrEmpty(_cliCopyFeedback))
             {
                 EditorGUILayout.LabelField(_cliCopyFeedback, EditorStyles.miniLabel);
             }
             EditorGUILayout.EndHorizontal();
 
+            if (!hasGit)
+            {
+                EditorGUILayout.LabelField("Git repository (.git) not detected: CI generator disabled.", EditorStyles.miniLabel);
+            }
+            else if (hasGithubCi || hasGitlabCi)
+            {
+                string detected = string.Join(" & ",
+                    new[] { hasGithubCi ? "GitHub Actions" : null, hasGitlabCi ? "GitLab CI" : null }
+                        .Where(x => x != null));
+                EditorGUILayout.LabelField($"Existing CI detected ({detected}). Creating will prompt before overwriting.", EditorStyles.miniLabel);
+            }
+
+            EditorGUILayout.Space(12);
+            EditorGUILayout.LabelField("Scheduled Generation (Cron / Task)", EditorStyles.boldLabel);
+            EditorGUILayout.BeginHorizontal();
+            _cronHour = Mathf.Clamp(EditorGUILayout.IntField("Hour (0-23)", _cronHour), 0, 23);
+            _cronMinute = Mathf.Clamp(EditorGUILayout.IntField("Minute (0-59)", _cronMinute), 0, 59);
+            EditorGUILayout.EndHorizontal();
+
+            string cronSnippet = BuildCronSnippetForCurrentOS(_cronHour, _cronMinute);
+            EditorGUILayout.HelpBox(cronSnippet, MessageType.None);
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Copy Cron Command", GUILayout.Height(24), GUILayout.Width(180)))
+            {
+                EditorGUIUtility.systemCopyBuffer = cronSnippet;
+                _cronFeedback = "Cron snippet copied!";
+            }
+            if (!string.IsNullOrEmpty(_cronFeedback))
+            {
+                EditorGUILayout.LabelField(_cronFeedback, EditorStyles.miniLabel);
+            }
+            EditorGUILayout.EndHorizontal();
+
+            // --- SETUP WIZARD BUTTON ---
+            GUI.backgroundColor = new Color(0.2f, 0.6f, 1f); // Azul sutil
+            if (GUILayout.Button("Open Setup Wizard", GUILayout.Height(30)))
+            {
+                LnDSetupWizard.ShowWindow();
+            }
+            GUI.backgroundColor = Color.white; // Reseta a cor
+
             if (EditorGUI.EndChangeCheck())
             {
                 config.Save();
             }
         }
-        
+
         private static string BuildCliCommandForCurrentOS()
         {
             string projectPath = Path.GetFullPath(Path.Combine(Application.dataPath, ".."))
@@ -428,6 +453,70 @@ namespace LaundryNDishes.UI
 
             return $"\"{unityExe}\" -batchmode -nographics -quit -projectPath \"{projectPath}\" -executeMethod {CliExecuteMethod} -logFile \"{logPath}\"";
         }
+
+        private static void ShowCreateCiMenu(string projectRoot, bool hasGithubCi, bool hasGitlabCi)
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("GitHub Actions (.github/workflows/lnd-tests.yml)"), false, () =>
+            {
+                string path = Path.Combine(projectRoot, ".github", "workflows", "lnd-tests.yml");
+                WriteCiFile(path, hasGithubCi, BuildGitHubActionsTemplate());
+            });
+            menu.AddItem(new GUIContent("GitLab CI (.gitlab-ci.yml)"), false, () =>
+            {
+                string path = Path.Combine(projectRoot, ".gitlab-ci.yml");
+                WriteCiFile(path, hasGitlabCi, BuildGitLabCiTemplate());
+            });
+            menu.ShowAsContext();
+        }
+
+        private static void WriteCiFile(string targetPath, bool exists, string content)
+        {
+            if (exists && !EditorUtility.DisplayDialog(
+                "Overwrite CI Configuration?",
+                $"A CI configuration already exists at:\n{targetPath}\n\nOverwrite it?",
+                "Overwrite",
+                "Cancel"))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
+            File.WriteAllText(targetPath, content);
+            AssetDatabase.Refresh();
+            _cliCopyFeedback = $"Created {Path.GetFileName(targetPath)}";
+        }
+
+        private static string BuildCronSnippetForCurrentOS(int hour, int minute)
+        {
+            string cli = BuildCliCommandForCurrentOS();
+#if UNITY_EDITOR_WIN
+            string time = $"{hour:00}:{minute:00}";
+            return $"schtasks /Create /SC DAILY /TN \"LnD_GenerateTests\" /TR {cli} /ST {time} /F";
+#else
+            return $"{minute} {hour} * * * {cli}";
+#endif
+        }
+
+        private static string BuildGitHubActionsTemplate() =>
+            "name: LnD Unity Tests\n" +
+            "on: [workflow_dispatch]\n" +
+            "jobs:\n" +
+            "  run-tests:\n" +
+            "    runs-on: ubuntu-latest\n" +
+            "    steps:\n" +
+            "      - uses: actions/checkout@v4\n" +
+            "      - uses: game-ci/unity-test-runner@v4\n" +
+            "        with:\n" +
+            "          testMode: all\n";
+
+            private static string BuildGitLabCiTemplate() =>
+                        "lnd_generate_tests:\n" +
+                        "  stage: test\n" +
+                        "  tags:\n" +
+                        "    - linux\n" +
+                        "  script:\n" +
+                        $"    - unity -batchmode -nographics -quit -projectPath . -executeMethod {CliExecuteMethod} -logFile Logs/lnd_cli.log\n";
 
         private static void OnTelemetryChanged(bool previous, bool current)
         {
@@ -453,7 +542,11 @@ namespace LaundryNDishes.UI
                 "Only future data"
             );
 
-            if (!includeOld) return;
+            if (!includeOld)
+            {
+                TelemetryQueue.MarkAllAsDoNotSend();
+                return;
+            }
 
             // SendBatchAsync já bloqueia concorrência e só chama MarkAsSent após sucesso confirmado
             await TelemetrySender.SendBatchAsync(old);

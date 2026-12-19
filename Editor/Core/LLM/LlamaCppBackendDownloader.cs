@@ -177,7 +177,7 @@ namespace LaundryNDishes.Core
                 {
                     // Se apenas sobrescrevemos arquivos existentes, um simples Refresh já basta
                     AssetDatabase.Refresh();
-                    Debug.Log("<color=yellow>[LnD Backend] Arquivos DLL/.SO atualizados. Mantendo arquivos .meta existentes!</color>");
+                    LnDLog.Log("<color=yellow>[LnD Backend] Arquivos DLL/.SO atualizados. Mantendo arquivos .meta existentes!</color>");
                 }
 
                 Progress = 1f;
@@ -194,7 +194,7 @@ namespace LaundryNDishes.Core
             catch (Exception ex)
             {
                 StatusMessage = $"Error: {ex.Message}";
-                Debug.LogError($"[LnD Backend] Failed to install backend: {ex}");
+                LnDLog.LogError($"[LnD Backend] Failed to install backend: {ex}");
                 throw;
             }
             finally
@@ -279,7 +279,7 @@ namespace LaundryNDishes.Core
                     }
 
                     importer.SaveAndReimport();
-                    Debug.Log($"<color=cyan>[LnD Backend] Novo arquivo detectado e .meta configurado: {Path.GetFileName(filePath)}</color>");
+                    LnDLog.Log($"<color=cyan>[LnD Backend] Novo arquivo detectado e .meta configurado: {Path.GetFileName(filePath)}</color>");
                 }
             }
         }

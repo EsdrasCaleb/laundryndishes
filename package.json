@@ -1,6 +1,6 @@
 {
   "name": "com.esdrascaleb.laundryndishes",
-  "version": "0.9.1",
+  "version": "1.0.0",
   "displayName": "Laundry & Dishes – LLM TestGen",
   "description": "A plugin to automate tests in unity",
   "unity": "2022.3",

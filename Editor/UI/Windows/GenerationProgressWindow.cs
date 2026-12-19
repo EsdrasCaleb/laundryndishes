@@ -57,8 +57,12 @@ namespace LaundryNDishes.UI
 
                 EditorGUILayout.LabelField("Estado Atual:", _generator.CurrentStep.ToString());
 
-                float progress = (float)_generator.CurrentStep / (float)UnitTestGenerator.GeneratingStep.Finished;
-                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, "Progresso...");
+                float progress = _generator.MethodProgress;
+                if (_generator.CurrentStep != UnitTestGenerator.GeneratingStep.Finished)
+                    progress = Mathf.Min(progress, 0.99f);
+                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, $"{Mathf.RoundToInt(progress * 100)}%");
+                if (_generator.TotalTestCases > 0 && _generator.CurrentTestCaseIndex > 0)
+                    EditorGUILayout.LabelField($"Test Case {_generator.CurrentTestCaseIndex}/{_generator.TotalTestCases}: {_generator.CurrentTestCaseLabel}");
                 EditorGUILayout.Space();
             }
             else if (_hasFinishedWithError)
@@ -136,7 +140,7 @@ namespace LaundryNDishes.UI
 
             if (success)
             {
-                Debug.Log($"[LnD] {message}");
+                LnDLog.Log($"[LnD] {message}");
                 OpenTestDatabase();
 
                 // delayCall evita conflito caso Complete seja disparado durante Update/OnGUI
@@ -147,7 +151,7 @@ namespace LaundryNDishes.UI
             }
             else
             {
-                Debug.LogWarning($"[LnD] {message}");
+                LnDLog.LogWarning($"[LnD] {message}");
                 _hasFinishedWithError = true;
                 _finalMessage = message;
                 _logMessages.Add("--------------------");

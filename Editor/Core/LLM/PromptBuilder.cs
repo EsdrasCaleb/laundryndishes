@@ -116,7 +116,7 @@ namespace LaundryNDishes.Core
             {
                 if (!File.Exists(templatePath))
                 {
-                    Debug.LogError($"[LnD] Template não encontrado: {templateFileName} no caminho '{templatePath}'");
+                    LnDLog.LogError($"[LnD] Template não encontrado: {templateFileName} no caminho '{templatePath}'");
                     return $"ERRO: Template '{templateFileName}' não encontrado.";
                 }
 
@@ -126,6 +126,9 @@ namespace LaundryNDishes.Core
             }
 
             var scriptObject = ScriptObject.From(contextData);
+            if (step == "TestScenarios")
+                scriptObject["existing_test_cases_json"] = contextData?.ExistingTestCasesJson ?? string.Empty;
+
             if (!string.IsNullOrEmpty(step))
             {
                 scriptObject["step"] = step;
