@@ -74,7 +74,7 @@ namespace LaundryNDishes.Core
                                 testData.IndividualTests.Add(testRecord);
                             }
 
-                            var newStatus = result.TestStatus switch
+                            var incomingStatus = result.TestStatus switch
                             {
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Passed => SingleTestStatus.Passed,
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Failed => SingleTestStatus.Failed,
@@ -82,15 +82,24 @@ namespace LaundryNDishes.Core
                                 UnityEditor.TestTools.TestRunner.Api.TestStatus.Skipped => SingleTestStatus.Skipped,
                                 _ => SingleTestStatus.Unknown
                             };
-                            testRecord.Status = newStatus;
 
-                            // Mark as hasPassedBefore if this test has now passed
-                            if (newStatus == SingleTestStatus.Passed)
+                            bool isConclusive = incomingStatus == SingleTestStatus.Passed || incomingStatus == SingleTestStatus.Failed;
+                            bool hasConclusiveState = testRecord.Status == SingleTestStatus.Passed || testRecord.Status == SingleTestStatus.Failed;
+
+                            if (isConclusive || !hasConclusiveState)
                             {
-                                testRecord.hasPassedBefore = true;
+                                if (testRecord.Status != incomingStatus)
+                                {
+                                    testRecord.Status = incomingStatus;
+                                    dbNeedsSave = true;
+                                }
                             }
 
-                            dbNeedsSave = true;
+                            if (incomingStatus == SingleTestStatus.Passed && !testRecord.hasPassedBefore)
+                            {
+                                testRecord.hasPassedBefore = true;
+                                dbNeedsSave = true;
+                                                        }
                         }
                     }
                 }

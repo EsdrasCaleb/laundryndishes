@@ -26,7 +26,7 @@ namespace LaundryNDishes.UI
         private static readonly string[] ModeFilters = { "All Modes", "EditMode", "PlayMode" };
 
         private Vector2 _tableScroll;
-        private Vector2 _windowScroll;
+        private Vector2 _headerScroll;
         private string _search = string.Empty;
         private int _quickFilter;
         private int _modeFilter;
@@ -43,7 +43,7 @@ namespace LaundryNDishes.UI
         [MenuItem("Window/LnD Test Generation/Locate Active Test Database", false, 30)]
         private static void LocateActiveDatabase()
         {
-            var database = TestDatabase.Instance;
+            var database = ResolveDatabase();
             if (database == null)
             {
                 LnDLog.LogWarning("[LnD] No active test database is available to locate.");
@@ -63,11 +63,12 @@ namespace LaundryNDishes.UI
 
         private void OnGUI()
         {
-            var database = TestDatabase.Instance;
-            _windowScroll = EditorGUILayout.BeginScrollView(_windowScroll);
+            var database = ResolveDatabase();
+
             DrawDatabaseToolbar(database);
             EditorGUILayout.Space(4);
             DrawFiltersAndBatchActions(database);
+            EditorGUILayout.Space(4);
 
             if (database == null)
             {
@@ -82,8 +83,6 @@ namespace LaundryNDishes.UI
             {
                 EditorGUILayout.HelpBox(_statusMessage, MessageType.Info);
             }
-
-            EditorGUILayout.EndScrollView();
         }
 
         private void DrawDatabaseToolbar(TestDatabase database)
@@ -121,7 +120,7 @@ namespace LaundryNDishes.UI
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.BeginHorizontal();
-            _search = EditorGUILayout.TextField(_search, EditorStyles.toolbarTextField);
+            _search = EditorGUILayout.TextField(_search, EditorStyles.toolbarTextField, GUILayout.ExpandWidth(true));
             _quickFilter = GUILayout.Toolbar(_quickFilter, QuickFilters, GUILayout.Width(240));
             _modeFilter = GUILayout.Toolbar(_modeFilter, ModeFilters, GUILayout.Width(300));
             EditorGUILayout.EndHorizontal();
@@ -156,16 +155,25 @@ namespace LaundryNDishes.UI
 
         private void DrawTable(List<TestRow> rows)
         {
-            _tableScroll = EditorGUILayout.BeginScrollView(_tableScroll, false, true, GUILayout.MinHeight(230));
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            Header("SUT (Class.Method)", 205);
-            Header("Test Script", 150);
-            Header("Mode", 58);
-            Header("Context (Scene / Prefab / Object)", 190);
-            Header("Status", 100);
-            Header("Outdated", 68);
-            Header("Actions", 112);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandHeight(true), GUILayout.ExpandWidth(true));
+
+            // Cabeçalho fixo no topo da tabela
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar, GUILayout.ExpandWidth(true));
+            HeaderFlex("SUT (Class.Method)", 180);
+            HeaderFlex("Test Script", 140);
+            HeaderFixed("Mode", 58);
+            HeaderFlex("Context (Scene / Prefab / Object)", 180);
+            HeaderFixed("Status", 105);
+            HeaderFixed("Outdated", 74);
+            HeaderFixed("Actions", 116);
             EditorGUILayout.EndHorizontal();
+
+            _tableScroll = EditorGUILayout.BeginScrollView(
+                _tableScroll,
+                false,
+                true,
+                GUILayout.ExpandWidth(true),
+                GUILayout.ExpandHeight(true));
 
             foreach (var row in rows)
                 DrawRow(row);
@@ -174,34 +182,38 @@ namespace LaundryNDishes.UI
                 EditorGUILayout.HelpBox("No generated tests match the current filters.", MessageType.Info);
 
             EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndVertical();
         }
 
         private void DrawRow(TestRow row)
         {
-            EditorGUILayout.BeginHorizontal("box");
-            GUILayout.Label(row.SutName, GUILayout.Width(205));
+            EditorGUILayout.BeginHorizontal("box", GUILayout.ExpandWidth(true));
+
+            GUILayout.Label(new GUIContent(row.SutName, row.SutName),
+                GUILayout.MinWidth(180), GUILayout.ExpandWidth(true));
 
             string scriptLabel = string.IsNullOrEmpty(row.ScriptPath)
                 ? "Missing script"
                 : System.IO.Path.GetFileNameWithoutExtension(row.ScriptPath);
-            if (GUILayout.Button(scriptLabel, EditorStyles.linkLabel, GUILayout.Width(150)))
+            if (GUILayout.Button(new GUIContent(scriptLabel, row.ScriptPath), EditorStyles.linkLabel,
+                GUILayout.MinWidth(140), GUILayout.ExpandWidth(true)))
                 LocateTestScript(row.Test, row.ScriptPath);
 
             GUILayout.Label(row.Test.IsEditMode ? "Edit" : "Play", GUILayout.Width(58));
-            string contextLabel = row.Context.Length > 34 ? row.Context.Substring(0, 31) + "..." : row.Context;
-            GUILayout.Label(new GUIContent(contextLabel, row.Context), EditorStyles.miniLabel,
-                GUILayout.Width(190), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+
+            GUILayout.Label(new GUIContent(row.Context, row.Context), EditorStyles.miniLabel,
+                GUILayout.MinWidth(180), GUILayout.ExpandWidth(true), GUILayout.Height(EditorGUIUtility.singleLineHeight));
 
             Color previousColor = GUI.contentColor;
             GUI.contentColor = GetStatusColor(row.Status);
             string statusText = row.TotalCount == 0
                 ? "Unknown (0/0)"
                 : $"{row.PassedCount}/{row.TotalCount} {row.Status}";
-            GUILayout.Label(statusText, GUILayout.Width(100));
+            GUILayout.Label(statusText, GUILayout.Width(105));
             GUI.contentColor = previousColor;
 
             GUI.contentColor = row.MethodGroup.IsPossiblyOutdated ? new Color(1f, 0.72f, 0.2f) : Color.gray;
-            GUILayout.Label(row.MethodGroup.IsPossiblyOutdated ? "OUTDATED" : "—", GUILayout.Width(68));
+            GUILayout.Label(row.MethodGroup.IsPossiblyOutdated ? "OUTDATED" : "—", GUILayout.Width(74));
             GUI.contentColor = previousColor;
 
             DrawRowActions(row);
@@ -210,19 +222,20 @@ namespace LaundryNDishes.UI
 
         private void DrawRowActions(TestRow row)
         {
-            EditorGUILayout.BeginHorizontal(GUILayout.Width(112));
-            using (new EditorGUI.DisabledScope(!MethodTestGroupActions.CanRunActions))
+            var db = ResolveDatabase();
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(116));
+            using (new EditorGUI.DisabledScope(!MethodTestGroupActions.CanRunActions || db == null))
             {
-                if (GUILayout.Button("Run", GUILayout.Width(46)))
+                if (GUILayout.Button("Run", GUILayout.Width(48)))
                 {
                     _statusMessage = $"Running {row.SutName}...";
-                    _ = MethodTestGroupActions.RunTestsAsync(TestDatabase.Instance, new[] { row.Test }, OnOperationCompleted);
+                    _ = MethodTestGroupActions.RunTestsAsync(db, new[] { row.Test }, OnOperationCompleted);
                 }
 
-                if (GUILayout.Button("Delete", GUILayout.Width(54)))
+                if (GUILayout.Button("Delete", GUILayout.Width(58)))
                 {
                     if (EditorUtility.DisplayDialog("Delete Generated Test", $"Delete '{row.ScriptPath}'?", "Delete", "Cancel"))
-                        MethodTestGroupActions.DeleteTests(TestDatabase.Instance, row.ClassGroup, row.MethodGroup,
+                        MethodTestGroupActions.DeleteTests(db, row.ClassGroup, row.MethodGroup,
                             new[] { row.Test }, OnOperationCompleted);
                 }
             }
@@ -350,9 +363,19 @@ namespace LaundryNDishes.UI
 
         private void OnOperationCompleted()
         {
+            var db = ResolveDatabase();
+            if (db != null)
+            {
+                EditorUtility.SetDirty(db);
+            }
+
             _statusMessage = "Operation completed.";
             Repaint();
-            EditorApplication.delayCall += Repaint;
+            EditorApplication.delayCall += () =>
+            {
+                AssetDatabase.Refresh();
+                Repaint();
+            };
         }
 
         private static Color GetStatusColor(SingleTestStatus status)
@@ -365,7 +388,12 @@ namespace LaundryNDishes.UI
             }
         }
 
-        private static void Header(string title, float width)
+        private static void HeaderFlex(string title, float minWidth)
+        {
+            GUILayout.Label(title, EditorStyles.boldLabel, GUILayout.MinWidth(minWidth), GUILayout.ExpandWidth(true));
+        }
+
+        private static void HeaderFixed(string title, float width)
         {
             GUILayout.Label(title, EditorStyles.boldLabel, GUILayout.Width(width));
         }
@@ -375,6 +403,14 @@ namespace LaundryNDishes.UI
             if (database == null) return;
             Selection.activeObject = database;
             EditorGUIUtility.PingObject(database);
+        }
+
+        private static TestDatabase ResolveDatabase()
+        {
+            var config = LnDConfig.instance;
+            return config != null && config.ActiveDatabase != null
+                ? config.ActiveDatabase
+                : TestDatabase.Instance;
         }
 
         private static void LocateTestScript(GeneratedTestData test, string scriptPath)
@@ -389,6 +425,5 @@ namespace LaundryNDishes.UI
             if (Event.current != null && Event.current.clickCount > 1)
                 AssetDatabase.OpenAsset(script);
         }
-
     }
 }

@@ -115,21 +115,14 @@ namespace LaundryNDishes.Core
 
             if (testClasses.Count == 0) return sourceCode;
 
-            MemberDeclarationSyntax initialSceneField = SyntaxFactory.ParseMemberDeclaration(@"
-                private string __lndInitialSceneName;
-            ");
+            StatementSyntax cleanCall = SyntaxFactory.ParseStatement(
+                "yield return __LnDCleanSceneObjects();\n");
 
-            StatementSyntax captureSceneStatement = SyntaxFactory.ParseStatement(
-                "__lndInitialSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\n");
-
-            StatementSyntax resetCall = SyntaxFactory.ParseStatement(
-                "yield return __LnDResetEnvironment();\n");
-
-            MemberDeclarationSyntax defaultOneTimeSetUpMethod = SyntaxFactory.ParseMemberDeclaration(@"
-                [NUnit.Framework.OneTimeSetUp]
-                public void LnDDefaultOneTimeSetUp()
+            MemberDeclarationSyntax defaultSetUpMethod = SyntaxFactory.ParseMemberDeclaration(@"
+                [UnityEngine.TestTools.UnitySetUp]
+                public System.Collections.IEnumerator LnDDefaultSetUp()
                 {
-                    __lndInitialSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+                    yield return __LnDCleanSceneObjects();
                 }
             ");
 
@@ -137,12 +130,12 @@ namespace LaundryNDishes.Core
                 [UnityEngine.TestTools.UnityTearDown]
                 public System.Collections.IEnumerator LnDDefaultTearDown()
                 {
-                    yield return __LnDResetEnvironment();
+                    yield return __LnDCleanSceneObjects();
                 }
             ");
 
-            MemberDeclarationSyntax resetHelperMethod = SyntaxFactory.ParseMemberDeclaration(@"
-                private System.Collections.IEnumerator __LnDResetEnvironment()
+            MemberDeclarationSyntax cleanHelperMethod = SyntaxFactory.ParseMemberDeclaration(@"
+                private System.Collections.IEnumerator __LnDCleanSceneObjects()
                 {
                     for (int __lndI = 0; __lndI < UnityEngine.SceneManagement.SceneManager.sceneCount; __lndI++)
                     {
@@ -160,33 +153,25 @@ namespace LaundryNDishes.Core
                         }
                     }
 
-                    var __lndProbe = new UnityEngine.GameObject(""__LnDDontDestroyProbe"");
-                    UnityEngine.Object.DontDestroyOnLoad(__lndProbe);
-                    var __lndDontDestroyRoots = __lndProbe.scene.GetRootGameObjects();
-                    UnityEngine.Object.DestroyImmediate(__lndProbe);
-
-                    foreach (var __lndGo in __lndDontDestroyRoots)
+                    if (UnityEngine.Application.isPlaying)
                     {
-                        if (__lndGo != null &&
-                            __lndGo.name != ""Code-based tests runner"" &&
-                            __lndGo.GetComponent(""PlaymodeTestsController"") == null)
+                        var __lndProbe = new UnityEngine.GameObject(""__LnDDontDestroyProbe"");
+                        UnityEngine.Object.DontDestroyOnLoad(__lndProbe);
+                        var __lndDontDestroyRoots = __lndProbe.scene.GetRootGameObjects();
+                        UnityEngine.Object.DestroyImmediate(__lndProbe);
+
+                        foreach (var __lndGo in __lndDontDestroyRoots)
                         {
-                            UnityEngine.Object.DestroyImmediate(__lndGo);
+                            if (__lndGo != null &&
+                                __lndGo.name != ""Code-based tests runner"" &&
+                                __lndGo.GetComponent(""PlaymodeTestsController"") == null)
+                            {
+                                UnityEngine.Object.DestroyImmediate(__lndGo);
+                            }
                         }
                     }
 
-                    // 3. Recarrega a cena inicial guardada no OneTimeSetUp (quando carregável via Build Settings)
-                    if (!string.IsNullOrEmpty(__lndInitialSceneName) &&
-                        UnityEngine.Application.CanStreamedLevelBeLoaded(__lndInitialSceneName))
-                    {
-                        yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(
-                            __lndInitialSceneName,
-                            UnityEngine.SceneManagement.LoadSceneMode.Single);
-                    }
-                    else
-                    {
-                        yield return null;
-                    }
+                    yield return null;
                 }
             ");
 
@@ -210,56 +195,44 @@ namespace LaundryNDishes.Core
 
                 var updatedClass = currentClass;
 
-                // 0. Campo para guardar o nome da cena inicial da suíte
-                bool hasSceneField = updatedClass.Members
-                    .OfType<FieldDeclarationSyntax>()
-                    .Any(f => f.Declaration.Variables.Any(v => v.Identifier.Text == "__lndInitialSceneName"));
-
-                if (!hasSceneField)
-                {
-                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Insert(0, initialSceneField));
-                }
-
-                // 1. OneTimeSetUp: captura a cena inicial ao fim do existente (via finally) ou cria o padrão
-                var existingOneTimeSetUp = updatedClass.Members
+                // 1. UnitySetUp: limpa antes do setup existente ou cria o padrão
+                var existingSetUp = updatedClass.Members
                     .OfType<MethodDeclarationSyntax>()
-                    .FirstOrDefault(m => hasAttribute(m, "OneTimeSetUp"));
+                    .FirstOrDefault(m => hasAttribute(m, "UnitySetUp"));
 
-                if (existingOneTimeSetUp != null)
+                if (existingSetUp != null)
                 {
-                    if (existingOneTimeSetUp.Body != null)
+                    if (existingSetUp.Body != null)
                     {
-                        var wrappedTryFinally = SyntaxFactory.TryStatement(
-                            existingOneTimeSetUp.Body,
-                            default,
-                            SyntaxFactory.FinallyClause(SyntaxFactory.Block(captureSceneStatement)));
-
-                        updatedClass = updatedClass.ReplaceNode(
-                            existingOneTimeSetUp,
-                            existingOneTimeSetUp.WithBody(SyntaxFactory.Block(wrappedTryFinally)));
+                        var updatedBody = existingSetUp.Body.WithStatements(
+                            existingSetUp.Body.Statements.Insert(0, cleanCall));
+                        updatedClass = updatedClass.ReplaceNode(existingSetUp, existingSetUp.WithBody(updatedBody));
                     }
-                    else if (existingOneTimeSetUp.ExpressionBody != null)
+                    else if (existingSetUp.ExpressionBody != null)
                     {
-                        var originalStatement = SyntaxFactory.ExpressionStatement(existingOneTimeSetUp.ExpressionBody.Expression);
-                        var wrappedTryFinally = SyntaxFactory.TryStatement(
-                            SyntaxFactory.Block(originalStatement),
-                            default,
-                            SyntaxFactory.FinallyClause(SyntaxFactory.Block(captureSceneStatement)));
+                        var originalRun = ((BlockSyntax)SyntaxFactory.ParseStatement($@"
+                        {{
+                            var __lndOriginalSetUp = {existingSetUp.ExpressionBody.Expression};
+                            while (__lndOriginalSetUp != null && __lndOriginalSetUp.MoveNext())
+                            {{
+                                yield return __lndOriginalSetUp.Current;
+                            }}
+                        }}")).Statements;
 
-                        var updatedMethod = existingOneTimeSetUp
+                        var updatedMethod = existingSetUp
                             .WithExpressionBody(null)
                             .WithSemicolonToken(default)
-                            .WithBody(SyntaxFactory.Block(wrappedTryFinally));
+                            .WithBody(SyntaxFactory.Block(originalRun.Insert(0, cleanCall)));
 
-                        updatedClass = updatedClass.ReplaceNode(existingOneTimeSetUp, updatedMethod);
+                        updatedClass = updatedClass.ReplaceNode(existingSetUp, updatedMethod);
                     }
                 }
                 else
                 {
-                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Insert(1, defaultOneTimeSetUpMethod));
+                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Insert(0, defaultSetUpMethod));
                 }
 
-                // 2. UnityTearDown: injeta o reset no final do existente ou cria o padrão
+                // 2. UnityTearDown: limpa após o teardown existente ou cria o padrão
                 var existingTearDown = updatedClass.Members
                     .OfType<MethodDeclarationSyntax>()
                     .FirstOrDefault(m => hasAttribute(m, "UnityTearDown"));
@@ -269,7 +242,7 @@ namespace LaundryNDishes.Core
                     if (existingTearDown.Body != null)
                     {
                         var updatedBody = existingTearDown.Body.WithStatements(
-                            existingTearDown.Body.Statements.Add(resetCall));
+                            existingTearDown.Body.Statements.Add(cleanCall));
                         updatedClass = updatedClass.ReplaceNode(existingTearDown, existingTearDown.WithBody(updatedBody));
                     }
                     else if (existingTearDown.ExpressionBody != null)
@@ -286,7 +259,7 @@ namespace LaundryNDishes.Core
                         var updatedMethod = existingTearDown
                             .WithExpressionBody(null)
                             .WithSemicolonToken(default)
-                            .WithBody(SyntaxFactory.Block(originalRun.Add(resetCall)));
+                            .WithBody(SyntaxFactory.Block(originalRun.Add(cleanCall)));
 
                         updatedClass = updatedClass.ReplaceNode(existingTearDown, updatedMethod);
                     }
@@ -296,14 +269,14 @@ namespace LaundryNDishes.Core
                     updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(defaultTearDownMethod));
                 }
 
-                // 3. Adiciona o helper privado de reset na classe (evita duplicação se já existir)
-                bool hasResetHelper = updatedClass.Members
+                // 3. Adiciona o helper privado de limpeza (evita duplicação se já existir)
+                bool hasCleanHelper = updatedClass.Members
                     .OfType<MethodDeclarationSyntax>()
-                    .Any(m => m.Identifier.Text == "__LnDResetEnvironment");
+                    .Any(m => m.Identifier.Text == "__LnDCleanSceneObjects");
 
-                if (!hasResetHelper)
+                if (!hasCleanHelper)
                 {
-                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(resetHelperMethod));
+                    updatedClass = updatedClass.WithMembers(updatedClass.Members.Add(cleanHelperMethod));
                 }
 
                 root = root.ReplaceNode(currentClass, updatedClass);
