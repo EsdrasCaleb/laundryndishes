@@ -102,8 +102,11 @@ namespace LaundryNDishes.Core
             string normalizedPath = !string.IsNullOrWhiteSpace(prefabPath)
                 ? prefabPath.Replace("\\", "/")
                 : (prefabAsset != null ? AssetDatabase.GetAssetPath(prefabAsset) : null);
-
+            #if UNITY_6000_3_OR_NEWER
+            string cacheKey = $"{normalizedPath}|{prefabAsset?.GetEntityId()}|{focusObjectName}|{sutTypeName}";
+            #else
             string cacheKey = $"{normalizedPath}|{prefabAsset?.GetInstanceID()}|{focusObjectName}|{sutTypeName}";
+            #endif
             if (_prefabCache.TryGetValue(cacheKey, out string cached))
                 return cached;
 

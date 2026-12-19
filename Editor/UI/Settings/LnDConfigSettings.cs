@@ -16,6 +16,9 @@ namespace LaundryNDishes.UI
         private static bool _globalSettingsFoldout = true;
         private static bool _isFlushingTelemetry = false;
         private static string _telemetryFlushStatus = string.Empty;
+        // Ajuste para o método estático real que dispara a geração em lote no modo CLI
+        private const string CliExecuteMethod = "LaundryNDishes.Core.LnDCliRunner.RunProjectTests";
+        private static string _cliCopyFeedback = string.Empty;
 
         private static async void FlushTelemetryNow()
         {
@@ -38,7 +41,7 @@ namespace LaundryNDishes.UI
         }
 
         // Instância estática do nosso downloader de backend
-        private static LlamaCppBackendDownloader _backendDownloader;
+        private LlamaCppBackendDownloader _backendDownloader;
 
         public LnDConfigSettings(string path, SettingsScope scopes) : base(path, scopes) { }
 
@@ -375,11 +378,55 @@ namespace LaundryNDishes.UI
                 typeof(DefaultAsset),
                 false
             ) as DefaultAsset;
+            
+            EditorGUILayout.Space(20);
+            EditorGUILayout.LabelField("CLI / Batch Automation", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(
+                "Generates a ready-to-run command for your OS to run test generation across the project in headless batchmode.\n" +
+                "Note: Close the Unity Editor before running this command on the same project.",
+                MessageType.Info
+            );
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Copy CLI Command for This OS", GUILayout.Height(26), GUILayout.Width(220)))
+            {
+                string command = BuildCliCommandForCurrentOS();
+                EditorGUIUtility.systemCopyBuffer = command;
+                _cliCopyFeedback = "Copied to clipboard!";
+            }
+
+            if (!string.IsNullOrEmpty(_cliCopyFeedback))
+            {
+                EditorGUILayout.LabelField(_cliCopyFeedback, EditorStyles.miniLabel);
+            }
+            EditorGUILayout.EndHorizontal();
 
             if (EditorGUI.EndChangeCheck())
             {
                 config.Save();
             }
+        }
+        
+        private static string BuildCliCommandForCurrentOS()
+        {
+            string projectPath = Path.GetFullPath(Path.Combine(Application.dataPath, ".."))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string logPath = Path.Combine(projectPath, "Logs", "lnd_cli.log");
+
+            string unityExe = EditorApplication.applicationPath;
+
+#if UNITY_EDITOR_OSX
+            if (unityExe.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+            {
+                unityExe = Path.Combine(unityExe, "Contents", "MacOS", "Unity");
+            }
+#elif UNITY_EDITOR_WIN
+            unityExe = unityExe.Replace("/", "\\");
+            projectPath = projectPath.Replace("/", "\\");
+            logPath = logPath.Replace("/", "\\");
+#endif
+
+            return $"\"{unityExe}\" -batchmode -nographics -quit -projectPath \"{projectPath}\" -executeMethod {CliExecuteMethod} -logFile \"{logPath}\"";
         }
 
         private static void OnTelemetryChanged(bool previous, bool current)

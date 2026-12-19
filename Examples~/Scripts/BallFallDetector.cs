@@ -1,16 +1,18 @@
 using UnityEngine;
-
-[RequireComponent(typeof(Collider2D))]
-public class BallFallDetector : MonoBehaviour
+namespace LnDExamples
 {
-    [SerializeField]
-    private GameManager gameManager;
-
-    void OnTriggerEnter2D(Collider2D other)
+    [RequireComponent(typeof(Collider2D))]
+    public class BallFallDetector : MonoBehaviour
     {
-        if (other.CompareTag("Ball") && gameManager != null)
+        [SerializeField]
+        private GameManager gameManager;
+
+        void OnTriggerEnter2D(Collider2D other)
         {
-            gameManager.LoseLife();
+            if (other.CompareTag("Ball") && gameManager != null)
+            {
+                gameManager.LoseLife();
+            }
         }
     }
 }

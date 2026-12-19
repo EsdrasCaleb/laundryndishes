@@ -38,6 +38,7 @@ namespace LaundryNDishes.Core
         [Tooltip("Referência persistível ao GameObject de cena relacionado a este teste.")]
         public SceneObjectReference relatedObject;
 
+        public bool PendingAutoRun;
         public int numberOfTests => IndividualTests != null ? IndividualTests.Count : 0;
         public int passedTestCount => IndividualTests != null
             ? IndividualTests.Count(test => test.Status == SingleTestStatus.Passed)

@@ -485,6 +485,7 @@ namespace LaundryNDishes.Core
 
             testEntry.IsEditMode = context.IsPureCSharp;
             testEntry.GeneratedTestFilePath = finalPath;
+            testEntry.PendingAutoRun = _config.TestAfterGeneration && Reporter == null;
 
             Log($"Atualizando entrada no banco para o arquivo '{finalPath}'.");
             EditorApplication.delayCall += () =>

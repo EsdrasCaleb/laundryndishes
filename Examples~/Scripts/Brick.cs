@@ -1,38 +1,40 @@
 using UnityEngine;
-
-[RequireComponent(typeof(Renderer))]
-public class Brick : MonoBehaviour
+namespace LnDExamples
 {
-    public BrickData brickData;
-    public GameManager gameManager;
-
-    private Renderer _rederer;
-
-    void Awake()
+    [RequireComponent(typeof(Renderer))]
+    public class Brick : MonoBehaviour
     {
-        _rederer = GetComponent<Renderer>();
-    }
+        public BrickData brickData;
+        public GameManager gameManager;
 
-    public void Initiate(BrickData data, GameManager manager)
-    {
-        brickData = data;
-        gameManager = manager;
+        private Renderer _rederer;
 
-        if (_rederer == null) _rederer = GetComponent<Renderer>();
-
-        if (brickData != null && _rederer != null)
+        void Awake()
         {
-            _rederer.material = brickData.brickMaterial;
+            _rederer = GetComponent<Renderer>();
         }
-    }
 
-    void OnCollisionEnter2D(Collision2D collision)
-    {
-        if (collision.gameObject.CompareTag("Ball") && gameManager != null)
+        public void Initiate(BrickData data, GameManager manager)
         {
-            gameManager.AddScore(brickData.pointsValue);
-            gameManager.BrickDestroyed();
-            Destroy(gameObject);
+            brickData = data;
+            gameManager = manager;
+
+            if (_rederer == null) _rederer = GetComponent<Renderer>();
+
+            if (brickData != null && _rederer != null)
+            {
+                _rederer.material = brickData.brickMaterial;
+            }
+        }
+
+        void OnCollisionEnter2D(Collision2D collision)
+        {
+            if (collision.gameObject.CompareTag("Ball") && gameManager != null)
+            {
+                gameManager.AddScore(brickData.pointsValue);
+                gameManager.BrickDestroyed();
+                Destroy(gameObject);
+            }
         }
     }
 }

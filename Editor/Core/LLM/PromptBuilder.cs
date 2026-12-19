@@ -30,22 +30,22 @@ namespace LaundryNDishes.Core
         // --- Métodos de Alto Nível ---
 
         public Prompt BuildIntentionPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_Intention_User.scriban", contextData, step: "Intention");
+            => BuildPromptFromTemplateNames("Intention_User.scriban", contextData, step: "Intention");
 
         public Prompt BuildTestCasesPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_TestScenario_User.scriban", contextData, step: "TestScenarios");
+            => BuildPromptFromTemplateNames("TestScenario_User.scriban", contextData, step: "TestScenarios");
 
         public Prompt BuildGeneratorPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_Generator_User.scriban", contextData, step: "Generation");
+            => BuildPromptFromTemplateNames("Generator_User.scriban", contextData, step: "Generation");
 
         public Prompt BuildEvaluationPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_Evaluation_User.scriban", contextData, step: "Evaluation");
+            => BuildPromptFromTemplateNames("Evaluation_User.scriban", contextData, step: "Evaluation");
 
         public Prompt BuildRefinementPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_Refinement_User.scriban", contextData, step: "Refinement");
+            => BuildPromptFromTemplateNames("Refinement_User.scriban", contextData, step: "Refinement");
 
         public Prompt BuildCorrectionPrompt(PromptContextData contextData)
-            => BuildPromptFromTemplateNames("_Correction_User.scriban", contextData, step: "Correction");
+            => BuildPromptFromTemplateNames("Correction_User.scriban", contextData, step: "Correction");
 
         // --- Métodos Genéricos de Construção ---
 
@@ -53,7 +53,7 @@ namespace LaundryNDishes.Core
             string userTemplateName,
             PromptContextData contextData,
             string step = null,
-            string systemTemplateName = "_System.scriban")
+            string systemTemplateName = "System.scriban")
         {
             string userPromptString = RenderTemplate(userTemplateName, contextData, step);
             string systemPromptString = null;

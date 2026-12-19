@@ -237,7 +237,23 @@ namespace LaundryNDishes.UI
             var config = LnDConfig.instance;
 
             EditorGUILayout.LabelField("Test Generation Strategy", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Choose a quick preset or customize how tests are generated, refined, and validated.", MessageType.Info);
+            EditorGUILayout.HelpBox("Choose a quick preset to configure everything automatically, or fine-tune each option below.", MessageType.Info);
+
+            bool isQualityActive =
+                config.EnableIntentionPrompt &&
+                config.EnableTestCase &&
+                config.MaxLoopOfTestEnhancement == 3 &&
+                config.MaxDepthOfEnhancedContext == 3 &&
+                config.MaxCorrections == 5 &&
+                config.MaxAttempts == 5;
+
+            bool isSpeedActive =
+                !config.EnableIntentionPrompt &&
+                !config.EnableTestCase &&
+                config.MaxLoopOfTestEnhancement == 0 &&
+                config.MaxDepthOfEnhancedContext == 0 &&
+                config.MaxCorrections == 3 &&
+                config.MaxAttempts == 1;
 
             // --- QUICK PRESETS MENU ---
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
@@ -245,24 +261,27 @@ namespace LaundryNDishes.UI
             EditorGUILayout.Space(4);
 
             EditorGUILayout.BeginHorizontal();
-
             Color originalColor = GUI.backgroundColor;
 
-            GUI.backgroundColor = new Color(0.35f, 0.72f, 0.45f);
+            GUI.backgroundColor = isQualityActive
+                ? new Color(0.22f, 0.78f, 0.38f)
+                : new Color(0.35f, 0.58f, 0.42f);
             if (GUILayout.Button(
                 new GUIContent(
-                    "🎯 Prioritize Quality",
-                    "Enhancements: 3 | Corrections: 5 | Full Retries (Attempts): 5 | Enhanced Context: 3 | Intention & Test Cases: ON"),
+                    isQualityActive ? "✓ 🎯 Prioritize Quality" : "🎯 Prioritize Quality",
+                    "Enhancements: 3 | Corrections: 5 | Full Attempts: 5 | Enhanced Context: 3 | Intention & Test Cases: ON | Auto-Run: OFF"),
                 GUILayout.Height(34)))
             {
                 ApplyQualityPreset(config);
             }
 
-            GUI.backgroundColor = new Color(0.95f, 0.7f, 0.25f);
+            GUI.backgroundColor = isSpeedActive
+                ? new Color(1f, 0.72f, 0.15f)
+                : new Color(0.75f, 0.58f, 0.28f);
             if (GUILayout.Button(
                 new GUIContent(
-                    "⚡ Prioritize Speed",
-                    "Enhancements: 0 | Corrections: 3 | Full Retries: 0 (1 attempt) | Enhanced Context: 0 | Intention & Test Cases: OFF"),
+                    isSpeedActive ? "✓ ⚡ Prioritize Speed" : "⚡ Prioritize Speed",
+                    "Enhancements: 0 | Corrections: 3 | Full Retries: 0 (1 attempt) | Enhanced Context: 0 | Intention & Test Cases: OFF | Auto-Run: OFF"),
                 GUILayout.Height(34)))
             {
                 ApplySpeedPreset(config);
@@ -273,14 +292,15 @@ namespace LaundryNDishes.UI
 
             EditorGUILayout.Space(4);
             EditorGUILayout.LabelField(
-                "• Quality: 3 enhancements, 5 corrections, 5 attempts, context depth 3, all stages enabled.\n" +
-                "• Speed: disables intention, test cases, enhancements and enhanced context; 3 corrections, 0 full retries (1 attempt).",
+                "• Quality: 3 enhancements, 5 corrections, 5 attempts, context depth 3, all stages ON.\n" +
+                "• Speed: intention, test cases, enhancements and context OFF; 3 corrections, 0 full retries (1 attempt).",
                 EditorStyles.miniLabel);
             EditorGUILayout.EndVertical();
 
             EditorGUILayout.Space(10);
 
-            // --- DETAILED GENERATION OPTIONS ---
+            // --- PIPELINE & GENERATION LIMITS ---
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Pipeline Stages", EditorStyles.boldLabel);
             config.EnableIntentionPrompt = EditorGUILayout.Toggle("Enable Intention Prompt", config.EnableIntentionPrompt);
             config.EnableTestCase = EditorGUILayout.Toggle("Enable Test Case Generation", config.EnableTestCase);
@@ -293,18 +313,34 @@ namespace LaundryNDishes.UI
             config.MaxAttempts = Mathf.Max(1, EditorGUILayout.IntField(
                 new GUIContent("Full Attempts (1 = no full retries)", "Total generation attempts per test. Must be at least 1."),
                 config.MaxAttempts));
+            config.DefaultTearDown = EditorGUILayout.Toggle("Force Default TearDown", config.DefaultTearDown);
+            EditorGUILayout.EndVertical();
 
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Execution & Cleanup", EditorStyles.boldLabel);
-            config.TestAfterGeneration = EditorGUILayout.Toggle("Test After Generation", config.TestAfterGeneration);
+            EditorGUILayout.Space(10);
+
+            // --- POST-GENERATION EXECUTION (SEPARATE BLOCK, OFF BY DEFAULT) ---
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("Post-Generation Execution (Optional)", EditorStyles.boldLabel);
+
+            config.TestAfterGeneration = EditorGUILayout.Toggle(
+                new GUIContent(
+                    "Run tests after generation",
+                    "Disabled by default. Compiles and automatically runs newly generated tests via Unity Test Runner."),
+                config.TestAfterGeneration);
+
+            if (!config.TestAfterGeneration)
+            {
+                config.DeleteTestsThatFailInFirstExecution = false;
+            }
 
             EditorGUI.BeginDisabledGroup(!config.TestAfterGeneration);
             config.DeleteTestsThatFailInFirstExecution = EditorGUILayout.Toggle(
-                "Delete Tests Failing First Execution",
+                new GUIContent(
+                    "Keep only tests that pass on creation",
+                    "Automatically deletes a generated test file if all tests in it fail on their first execution."),
                 config.DeleteTestsThatFailInFirstExecution);
             EditorGUI.EndDisabledGroup();
-
-            config.DefaultTearDown = EditorGUILayout.Toggle("Force Default TearDown", config.DefaultTearDown);
+            EditorGUILayout.EndVertical();
         }
 
         private void ApplyQualityPreset(LnDConfig config)
@@ -312,9 +348,12 @@ namespace LaundryNDishes.UI
             config.EnableIntentionPrompt = true;
             config.EnableTestCase = true;
             config.MaxLoopOfTestEnhancement = 3;
+            config.MaxDepthOfEnhancedContext = 3;
             config.MaxCorrections = 5;
             config.MaxAttempts = 5;
-            config.MaxDepthOfEnhancedContext = 3;
+            config.DefaultTearDown = true;
+            config.TestAfterGeneration = false;
+            config.DeleteTestsThatFailInFirstExecution = false;
             config.Save();
             GUI.FocusControl(null);
         }
@@ -326,7 +365,8 @@ namespace LaundryNDishes.UI
             config.MaxLoopOfTestEnhancement = 0;
             config.MaxDepthOfEnhancedContext = 0;
             config.MaxCorrections = 3;
-            config.MaxAttempts = 1; // 1 tentativa inicial = 0 full retries (evita pular a geração)
+            config.MaxAttempts = 1;
+            config.DefaultTearDown = true;
             config.TestAfterGeneration = false;
             config.DeleteTestsThatFailInFirstExecution = false;
             config.Save();

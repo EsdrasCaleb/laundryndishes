@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
 namespace LaundryNDishes.Core
@@ -51,6 +52,7 @@ namespace LaundryNDishes.Core
             if (db != null)
             {
                 db.ResolvePendingScripts();
+                db.TriggerPendingAutoRuns();
             }
         }
 
@@ -275,6 +277,57 @@ namespace LaundryNDishes.Core
         #endregion
 
         #region Synchronization
+        
+        private void TriggerPendingAutoRuns()
+        {
+            var config = LnDConfig.instance;
+            if (config == null || !config.TestAfterGeneration) return;
+            if (Application.isBatchMode) return;
+
+            var pending = GetAllGeneratedTestData()
+                .Where(t => t.PendingAutoRun && t.GeneratedTestScript != null && t.IndividualTests != null && t.IndividualTests.Count > 0)
+                .ToList();
+
+            if (pending.Count == 0) return;
+
+            // Separa EditMode e PlayMode (cada TestRunnerApi.Execute roda um TestMode por vez)
+            var editBatch = pending.Where(t => t.IsEditMode).ToList();
+            var playBatch = pending.Where(t => !t.IsEditMode).ToList();
+
+            // Se houver os dois, roda EditMode primeiro e deixa PlayMode pendente para logo depois
+            var currentBatch = editBatch.Count > 0 ? editBatch : playBatch;
+            bool isEditMode = editBatch.Count > 0;
+
+            var asmAsset = isEditMode ? config.EditorTestAssembly : config.PlayModeTestAssembly;
+            if (asmAsset == null)
+            {
+                foreach (var t in currentBatch) t.PendingAutoRun = false;
+                EditorUtility.SetDirty(this);
+                AssetDatabase.SaveAssets();
+                return;
+            }
+
+            foreach (var t in currentBatch)
+                t.PendingAutoRun = false;
+
+            EditorUtility.SetDirty(this);
+            AssetDatabase.SaveAssets();
+
+            string assemblyName = asmAsset.name;
+            TestMode mode = isEditMode ? TestMode.EditMode : TestMode.PlayMode;
+            bool hasMorePlayMode = isEditMode && playBatch.Count > 0;
+
+            EditorApplication.delayCall += async () =>
+            {
+                var executor = new TestExecutor();
+                await executor.RunBatch(assemblyName, currentBatch, mode);
+
+                if (hasMorePlayMode && Instance != null)
+                {
+                    Instance.TriggerPendingAutoRuns();
+                }
+            };
+        }
 
         public void ResolvePendingScripts()
         {

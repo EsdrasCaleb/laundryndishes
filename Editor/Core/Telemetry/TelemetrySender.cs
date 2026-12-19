@@ -141,7 +141,7 @@ namespace LaundryNDishes.Core
 
         private static readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
 
-        private static double _nextAllowedRunTime;
+        private static DateTime _nextAllowedRunUtc;
         private static double _currentBackoffSeconds = FlushIntervalSeconds;
         private static bool _isSending;
         private static CancellationTokenSource _cts = new CancellationTokenSource();
@@ -155,13 +155,25 @@ namespace LaundryNDishes.Core
 
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+            
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
 
             EditorApplication.quitting -= OnEditorQuitting;
             EditorApplication.quitting += OnEditorQuitting;
 
             // Primeira checagem após um pequeno respiro na abertura do Editor
-            _nextAllowedRunTime = EditorApplication.timeSinceStartup + 15.0;
+            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(15.0);
         }
+        
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.ExitingPlayMode)
+            {
+                OnBatchCompleted = null;
+            }
+        }
+        
 
         private static void OnBeforeAssemblyReload()
         {
@@ -177,17 +189,17 @@ namespace LaundryNDishes.Core
         {
             if (_isSending) return;
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-            if (EditorApplication.timeSinceStartup < _nextAllowedRunTime) return;
+            if (DateTime.UtcNow < _nextAllowedRunUtc) return;
 
             var config = LnDConfig.instance;
             if (config == null || !config.TelemetryEnabled) return;
             if (!TelemetryQueue.HasPendingData())
             {
-                _nextAllowedRunTime = EditorApplication.timeSinceStartup + FlushIntervalSeconds;
+                _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
                 return;
             }
 
-            _nextAllowedRunTime = EditorApplication.timeSinceStartup + FlushIntervalSeconds;
+            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
             _ = FlushPendingAsync();
         }
 
@@ -209,20 +221,23 @@ namespace LaundryNDishes.Core
 
             try
             {
-                var config = LnDConfig.instance;
-                if (config == null || !config.TelemetryEnabled)
-                    return false;
-
                 while (!ct.IsCancellationRequested)
                 {
                     List<TelemetryEvent> batch = null;
+                    bool telemetryAllowed = false;
                     Exception readEx = null;
 
-                    // Lê a fila pendente na main thread para evitar corrida com JsonUtility/cache
+                    // Tudo que acessa LnDConfig (EditorPrefs) e TelemetryQueue roda na main thread
                     await RunOnMainThreadAsync(() =>
                     {
                         try
                         {
+                            var config = LnDConfig.instance;
+                            if (config == null || !config.TermsShown || !config.TelemetryEnabled)
+                                return;
+
+                            telemetryAllowed = true;
+
                             var pending = TelemetryQueue.GetPending();
                             if (pending == null || pending.Count == 0) return;
 
@@ -236,13 +251,14 @@ namespace LaundryNDishes.Core
                     }, ct);
 
                     if (readEx != null) throw readEx;
+                    if (!telemetryAllowed) return false;
                     if (batch == null || batch.Count == 0) break;
 
                     bool ok = await PostBatchAsync(batch, ct);
                     if (!ok)
                     {
                         ApplyBackoff();
-                        InvokeBatchCompletedOnMainThread(0, false);
+                        InvokeBatchCompletedOnMainThread(totalSent, false);
                         return false;
                     }
 
@@ -264,7 +280,7 @@ namespace LaundryNDishes.Core
             {
                 Debug.LogWarning($"[TelemetrySender] Falha no flush em background: {ex.Message}");
                 ApplyBackoff();
-                InvokeBatchCompletedOnMainThread(0, false);
+                InvokeBatchCompletedOnMainThread(totalSent, false);
                 return false;
             }
             finally
@@ -321,13 +337,13 @@ namespace LaundryNDishes.Core
         private static void ApplyBackoff()
         {
             _currentBackoffSeconds = Math.Min(MaxBackoffSeconds, _currentBackoffSeconds * 2.0);
-            _nextAllowedRunTime = EditorApplication.timeSinceStartup + _currentBackoffSeconds;
+            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(_currentBackoffSeconds);
         }
 
         private static void ResetBackoff()
         {
             _currentBackoffSeconds = FlushIntervalSeconds;
-            _nextAllowedRunTime = EditorApplication.timeSinceStartup + FlushIntervalSeconds;
+            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
         }
 
         private static void InvokeBatchCompletedOnMainThread(int count, bool success)
