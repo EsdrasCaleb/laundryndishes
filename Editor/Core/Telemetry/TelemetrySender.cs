@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.Callbacks;
 using UnityEngine;
 
 namespace LaundryNDishes.Core
@@ -12,13 +14,64 @@ namespace LaundryNDishes.Core
     [InitializeOnLoad]
     public static class TelemetrySender
     {
-        // Substitua pela URL /exec do seu Apps Script Web App
-        private const string EndpointUrl = "https://script.google.com/macros/s/AKfycbwV_6hSEzmUH_dN3l5kaFz43TZS4nSQdNHCRdamVwfbjVGQUCWHrYSyAPwS6UuTiHQBiA/exec";
+        private const string EndpointUrl =
+            "https://script.google.com/macros/s/AKfycbyv8t0YHJ6cYc3UCnLt9gi8G-P41d1IJ00XFbhlPNZMxlcHRYXV7NW1_cMoA0i2eBikbg/exec";
 
-        private const double FlushIntervalSeconds = 120.0;
         private const int BatchSize = 25;
-        private const double MaxBackoffSeconds = 900.0; // 15 min
+
+        private static readonly HttpClientHandler HttpHandler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        };
+
+        private static readonly HttpClient Http = new HttpClient(HttpHandler)
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+
+        private static readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
+
+        private static bool _isSending;
+        private static CancellationTokenSource _cts = new CancellationTokenSource();
+
         public static bool IsSending => _isSending;
+        public static event Action<int, bool> OnBatchCompleted; // (sentCount, success)
+
+        static TelemetrySender()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+
+            EditorApplication.quitting -= OnEditorQuitting;
+            EditorApplication.quitting += OnEditorQuitting;
+        }
+
+        [DidReloadScripts]
+        private static void OnDidReloadScripts()
+        {
+            FlushOnDomainReload();
+        }
+
+        public static void FlushOnDomainReload()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (_isSending || EditorApplication.isCompiling || EditorApplication.isUpdating)
+                    return;
+
+                var config = LnDConfig.instance;
+                if (config == null || !config.HasTelemetryConsent)
+                    return;
+
+                if (!TelemetryQueue.HasPendingData())
+                    return;
+
+                _ = FlushPendingAsync();
+            };
+        }
 
         public static Task<bool> SendBatchAsync(List<TelemetryEvent> events)
         {
@@ -26,7 +79,7 @@ namespace LaundryNDishes.Core
                 return Task.FromResult(false);
 
             var snapshot = new List<TelemetryEvent>(events);
-            return Task.Run(() => SendExplicitBatchInternalAsync(snapshot, _cts.Token));
+            return Task.Run(() => SendChunksInternalAsync(snapshot, markAsSent: true, ct: _cts.Token));
         }
 
         public static Task<bool> SendAsync(TelemetryEvent ev)
@@ -36,68 +89,11 @@ namespace LaundryNDishes.Core
         }
 
         public static void SendBatch(List<TelemetryEvent> events) => _ = SendBatchAsync(events);
-
         public static void Send(TelemetryEvent ev) => _ = SendAsync(ev);
 
-        private static async Task<bool> SendExplicitBatchInternalAsync(List<TelemetryEvent> events, CancellationToken ct)
+        public static Task<bool> FlushPendingAsync()
         {
-            // Bloqueia qualquer execução concorrente até a atual terminar ou falhar
-            if (!await SendLock.WaitAsync(0, ct))
-                return false;
-
-            _isSending = true;
-            int totalSent = 0;
-
-            try
-            {
-                for (int i = 0; i < events.Count; i += BatchSize)
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    bool telemetryAllowed = false;
-                    await RunOnMainThreadAsync(() =>
-                    {
-                        var config = LnDConfig.instance;
-                        telemetryAllowed = config != null && config.HasTelemetryConsent;
-                    }, ct);
-                    if (!telemetryAllowed) return false;
-
-                    int count = Math.Min(BatchSize, events.Count - i);
-                    var chunk = events.GetRange(i, count);
-
-                    bool ok = await PostBatchAsync(chunk, ct);
-                    if (!ok)
-                    {
-                        ApplyBackoff();
-                        InvokeBatchCompletedOnMainThread(totalSent, false);
-                        return false;
-                    }
-
-                    // Só marca como enviado APÓS o servidor confirmar HTTP 2xx + success
-                    await RunOnMainThreadAsync(() => TelemetryQueue.MarkAsSent(chunk), ct);
-                    totalSent += chunk.Count;
-                }
-
-                ResetBackoff();
-                InvokeBatchCompletedOnMainThread(totalSent, true);
-                return true;
-            }
-            catch (OperationCanceledException)
-            {
-                return false;
-            }
-            catch (Exception ex)
-            {
-                LnDLog.LogWarning($"[TelemetrySender] Falha ao enviar lote: {ex.Message}");
-                ApplyBackoff();
-                InvokeBatchCompletedOnMainThread(totalSent, false);
-                return false;
-            }
-            finally
-            {
-                _isSending = false;
-                SendLock.Release();
-            }
+            return Task.Run(() => FlushPendingInternalAsync(_cts.Token));
         }
 
         public static Task<bool> RequestDeleteAsync(string installationId)
@@ -105,7 +101,6 @@ namespace LaundryNDishes.Core
             if (string.IsNullOrEmpty(installationId) || _isSending)
                 return Task.FromResult(false);
 
-            // Captura Application.unityVersion na main thread antes de ir para background
             var ev = new TelemetryEvent
             {
                 id = Guid.NewGuid().ToString("N"),
@@ -120,103 +115,7 @@ namespace LaundryNDishes.Core
                 state = TelemetryState.Pending
             };
 
-            return Task.Run(async () =>
-            {
-                if (!await SendLock.WaitAsync(0, CancellationToken.None))
-                    return false;
-
-                _isSending = true;
-                try
-                {
-                    return await PostBatchAsync(new List<TelemetryEvent> { ev }, CancellationToken.None);
-                }
-                catch
-                {
-                    return false;
-                }
-                finally
-                {
-                    _isSending = false;
-                    SendLock.Release();
-                }
-            });
-        }
-
-        private static readonly HttpClient Http = new HttpClient
-        {
-            Timeout = TimeSpan.FromSeconds(15)
-        };
-
-        private static readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
-
-        private static DateTime _nextAllowedRunUtc;
-        private static double _currentBackoffSeconds = FlushIntervalSeconds;
-        private static bool _isSending;
-        private static CancellationTokenSource _cts = new CancellationTokenSource();
-
-        public static event Action<int, bool> OnBatchCompleted; // (sentCount, success)
-
-        static TelemetrySender()
-        {
-            EditorApplication.update -= OnEditorUpdate;
-            EditorApplication.update += OnEditorUpdate;
-
-            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
-            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
-            
-            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
-            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
-
-            EditorApplication.quitting -= OnEditorQuitting;
-            EditorApplication.quitting += OnEditorQuitting;
-
-            // Primeira checagem após um pequeno respiro na abertura do Editor
-            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(15.0);
-        }
-        
-        private static void OnPlayModeStateChanged(PlayModeStateChange state)
-        {
-            if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.ExitingPlayMode)
-            {
-                OnBatchCompleted = null;
-            }
-        }
-        
-
-        private static void OnBeforeAssemblyReload()
-        {
-            _cts.Cancel();
-        }
-
-        private static void OnEditorQuitting()
-        {
-            _cts.Cancel();
-        }
-
-        private static void OnEditorUpdate()
-        {
-            if (_isSending) return;
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-            if (DateTime.UtcNow < _nextAllowedRunUtc) return;
-
-            var config = LnDConfig.instance;
-            if (config == null || !config.HasTelemetryConsent) return;
-            if (!TelemetryQueue.HasPendingData())
-            {
-                _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
-                return;
-            }
-
-            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
-            _ = FlushPendingAsync();
-        }
-
-        /// <summary>
-        /// Dispara um envio imediato em background (ex.: botão manual ou fim de fluxo).
-        /// </summary>
-        public static Task<bool> FlushPendingAsync()
-        {
-            return Task.Run(() => FlushPendingInternalAsync(_cts.Token));
+            return Task.Run(() => SendChunksInternalAsync(new List<TelemetryEvent> { ev }, markAsSent: false, ct: CancellationToken.None));
         }
 
         private static async Task<bool> FlushPendingInternalAsync(CancellationToken ct)
@@ -235,7 +134,6 @@ namespace LaundryNDishes.Core
                     bool telemetryAllowed = false;
                     Exception readEx = null;
 
-                    // Tudo que acessa LnDConfig (EditorPrefs) e TelemetryQueue roda na main thread
                     await RunOnMainThreadAsync(() =>
                     {
                         try
@@ -245,7 +143,6 @@ namespace LaundryNDishes.Core
                                 return;
 
                             telemetryAllowed = true;
-
                             var pending = TelemetryQueue.GetPending();
                             if (pending == null || pending.Count == 0) return;
 
@@ -265,7 +162,6 @@ namespace LaundryNDishes.Core
                     bool ok = await PostBatchAsync(batch, ct);
                     if (!ok)
                     {
-                        ApplyBackoff();
                         InvokeBatchCompletedOnMainThread(totalSent, false);
                         return false;
                     }
@@ -274,7 +170,6 @@ namespace LaundryNDishes.Core
                     totalSent += batch.Count;
                 }
 
-                ResetBackoff();
                 if (totalSent > 0)
                     InvokeBatchCompletedOnMainThread(totalSent, true);
 
@@ -286,8 +181,7 @@ namespace LaundryNDishes.Core
             }
             catch (Exception ex)
             {
-                LnDLog.LogWarning($"[TelemetrySender] Falha no flush em background: {ex.Message}");
-                ApplyBackoff();
+                LnDLog.LogWarning($"[TelemetrySender] Falha no flush no Domain Reload: {ex.Message}");
                 InvokeBatchCompletedOnMainThread(totalSent, false);
                 return false;
             }
@@ -297,32 +191,65 @@ namespace LaundryNDishes.Core
                 SendLock.Release();
             }
         }
-        
-        public static bool RequestDelete(string installationId)
+
+        private static async Task<bool> SendChunksInternalAsync(List<TelemetryEvent> events, bool markAsSent, CancellationToken ct)
         {
+            if (!await SendLock.WaitAsync(0, ct))
+                return false;
+
+            _isSending = true;
+            int totalSent = 0;
+
             try
             {
-                var ev = new TelemetryEvent
+                for (int i = 0; i < events.Count; i += BatchSize)
                 {
-                    id = Guid.NewGuid().ToString("N"),
-                    installationId = installationId,
-                    unityVersion = Application.unityVersion,
-                    pluginVersion = TelemetryEvent.CurrentPluginVersion,
-                    action = "TelemetryDeleted",
-                    status = "REQUESTED",
-                    server = "-",
-                    model = "-",
-                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    state = TelemetryState.Pending
-                };
+                    ct.ThrowIfCancellationRequested();
 
-                var task = Task.Run(() => PostBatchAsync(new List<TelemetryEvent> { ev }, CancellationToken.None));
-                task.Wait(TimeSpan.FromSeconds(15));
-                return task.IsCompletedSuccessfully && task.Result;
+                    if (markAsSent)
+                    {
+                        bool telemetryAllowed = false;
+                        await RunOnMainThreadAsync(() =>
+                        {
+                            var config = LnDConfig.instance;
+                            telemetryAllowed = config != null && config.HasTelemetryConsent;
+                        }, ct);
+                        if (!telemetryAllowed) return false;
+                    }
+
+                    int count = Math.Min(BatchSize, events.Count - i);
+                    var chunk = events.GetRange(i, count);
+
+                    bool ok = await PostBatchAsync(chunk, ct);
+                    if (!ok)
+                    {
+                        InvokeBatchCompletedOnMainThread(totalSent, false);
+                        return false;
+                    }
+
+                    if (markAsSent)
+                        await RunOnMainThreadAsync(() => TelemetryQueue.MarkAsSent(chunk), ct);
+
+                    totalSent += chunk.Count;
+                }
+
+                InvokeBatchCompletedOnMainThread(totalSent, true);
+                return true;
             }
-            catch
+            catch (OperationCanceledException)
             {
                 return false;
+            }
+            catch (Exception ex)
+            {
+                LnDLog.LogWarning($"[TelemetrySender] Falha ao enviar lote: {ex.Message}");
+                InvokeBatchCompletedOnMainThread(totalSent, false);
+                return false;
+            }
+            finally
+            {
+                _isSending = false;
+                SendLock.Release();
             }
         }
 
@@ -341,10 +268,38 @@ namespace LaundryNDishes.Core
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             using var response = await Http.PostAsync(EndpointUrl, content, ct);
 
-            if (!response.IsSuccessStatusCode)
-                return false;
+            string body;
+            if (response.StatusCode == HttpStatusCode.Redirect ||
+                response.StatusCode == HttpStatusCode.MovedPermanently ||
+                response.StatusCode == HttpStatusCode.SeeOther ||
+                (int)response.StatusCode == 307 ||
+                (int)response.StatusCode == 308)
+            {
+                var redirectUri = response.Headers.Location;
+                if (redirectUri == null)
+                {
+                    LnDLog.LogWarning($"[TelemetrySender] Redirect {(int)response.StatusCode} sem Location.");
+                    return false;
+                }
 
-            string body = await response.Content.ReadAsStringAsync();
+                using var echoResponse = await Http.GetAsync(redirectUri, ct);
+                if (!echoResponse.IsSuccessStatusCode)
+                {
+                    LnDLog.LogWarning($"[TelemetrySender] Falha no echo GET: {(int)echoResponse.StatusCode}");
+                    return false;
+                }
+                body = await echoResponse.Content.ReadAsStringAsync();
+            }
+            else
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    LnDLog.LogWarning($"[TelemetrySender] HTTP {(int)response.StatusCode} no POST.");
+                    return false;
+                }
+                body = await response.Content.ReadAsStringAsync();
+            }
+
             if (string.IsNullOrWhiteSpace(body))
                 return false;
 
@@ -357,21 +312,19 @@ namespace LaundryNDishes.Core
             }
             catch
             {
+                LnDLog.LogWarning($"[TelemetrySender] Resposta não-JSON do Apps Script: {body}");
                 return false;
             }
         }
 
-        private static void ApplyBackoff()
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
-            _currentBackoffSeconds = Math.Min(MaxBackoffSeconds, _currentBackoffSeconds * 2.0);
-            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(_currentBackoffSeconds);
+            if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.ExitingPlayMode)
+                OnBatchCompleted = null;
         }
 
-        private static void ResetBackoff()
-        {
-            _currentBackoffSeconds = FlushIntervalSeconds;
-            _nextAllowedRunUtc = DateTime.UtcNow.AddSeconds(FlushIntervalSeconds);
-        }
+        private static void OnBeforeAssemblyReload() => _cts.Cancel();
+        private static void OnEditorQuitting() => _cts.Cancel();
 
         private static void InvokeBatchCompletedOnMainThread(int count, bool success)
         {

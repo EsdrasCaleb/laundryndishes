@@ -69,7 +69,7 @@ namespace LaundryNDishes.Core
                 EditorUtility.SetDirty(this);
                 AssetDatabase.SaveAssets();
             }
-
+            TelemetrySender.FlushOnDomainReload();
             TriggerPendingAutoRuns();
         }
 
@@ -498,7 +498,7 @@ namespace LaundryNDishes.Core
         #endregion
 
         #region Synchronization
-        
+
         private void TriggerPendingAutoRuns()
         {
             var config = LnDConfig.instance;
