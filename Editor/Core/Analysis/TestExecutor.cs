@@ -56,7 +56,7 @@ namespace LaundryNDishes.Core
                 CurrentState = State.Finished;
             }
         }
-        
+
         public async Task RunGeneratedTestsAsync(IEnumerable<GeneratedTestData> generatedTests)
         {
             if (CurrentState != State.Idle)
@@ -152,7 +152,7 @@ namespace LaundryNDishes.Core
             {
                 _targetClassNames = targetClassNames;
             }
-            
+
             public TestResultCallback(string targetClassName) : this(new HashSet<string> { targetClassName }) {}
 
             public void RunFinished(ITestResultAdaptor result)

@@ -533,7 +533,7 @@ namespace LaundryNDishes.UI
         private static async void TelemetryEnableFlow()
         {
             var old = TelemetryQueue.GetReenableData();
-            if (old.Count == 0) return;
+            if (old == null || old.Count == 0) return;
 
             bool includeOld = EditorUtility.DisplayDialog(
                 "Telemetry Enabled",
@@ -548,8 +548,11 @@ namespace LaundryNDishes.UI
                 return;
             }
 
-            // SendBatchAsync já bloqueia concorrência e só chama MarkAsSent após sucesso confirmado
-            await TelemetrySender.SendBatchAsync(old);
+            TelemetryQueue.ReenableDoNotSendAsPending();
+            var pending = TelemetryQueue.GetPending();
+            if (pending == null || pending.Count == 0) return;
+
+            await TelemetrySender.SendBatchAsync(pending);
         }
 
         private static async void TelemetryDisableFlow()
@@ -568,7 +571,6 @@ namespace LaundryNDishes.UI
 
             if (success)
             {
-                // Volta na main thread após o await: seguro para atualizar fila e salvar no disco
                 TelemetryQueue.MarkAllAsDoNotSend();
             }
         }

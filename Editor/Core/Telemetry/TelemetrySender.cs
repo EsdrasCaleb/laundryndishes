@@ -15,7 +15,7 @@ namespace LaundryNDishes.Core
     public static class TelemetrySender
     {
         private const string EndpointUrl =
-            "https://script.google.com/macros/s/AKfycbyv8t0YHJ6cYc3UCnLt9gi8G-P41d1IJ00XFbhlPNZMxlcHRYXV7NW1_cMoA0i2eBikbg/exec";
+            "https://script.google.com/macros/s/AKfycbwbs9QsRZRDsCyu5BYpQ41yeZfebdSrQhqntICQLmzK1veDTHqfgbta2SQJW-HKfdt5dw/exec";
 
         private const int BatchSize = 25;
 
@@ -101,21 +101,72 @@ namespace LaundryNDishes.Core
             if (string.IsNullOrEmpty(installationId) || _isSending)
                 return Task.FromResult(false);
 
-            var ev = new TelemetryEvent
-            {
-                id = Guid.NewGuid().ToString("N"),
-                installationId = installationId,
-                unityVersion = Application.unityVersion,
-                pluginVersion = TelemetryEvent.CurrentPluginVersion,
-                action = "TelemetryDeleted",
-                status = "REQUESTED",
-                server = "-",
-                model = "-",
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                state = TelemetryState.Pending
-            };
+            return Task.Run(() => RequestDeleteInternalAsync(installationId));
+        }
 
-            return Task.Run(() => SendChunksInternalAsync(new List<TelemetryEvent> { ev }, markAsSent: false, ct: CancellationToken.None));
+        private static async Task<bool> RequestDeleteInternalAsync(string installationId)
+        {
+            if (!await SendLock.WaitAsync(0, CancellationToken.None))
+                return false;
+
+            _isSending = true;
+            try
+            {
+                // Espelha o identificador armazenado na planilha (se houver hash no TelemetryPrivacy)
+                var probe = new TelemetryEvent { installationId = installationId };
+                TelemetryPrivacy.HashIdentifiers(probe);
+                string targetId = string.IsNullOrWhiteSpace(probe.installationId) ? installationId : probe.installationId;
+
+                string url = $"{EndpointUrl}?action=delete&installationId={Uri.EscapeDataString(targetId)}";
+
+                using var response = await Http.GetAsync(url, CancellationToken.None);
+
+                // Apps Script pode retornar 302 para echo ou 200 direto
+                if (response.StatusCode == HttpStatusCode.Redirect ||
+                    response.StatusCode == HttpStatusCode.MovedPermanently ||
+                    response.StatusCode == HttpStatusCode.SeeOther ||
+                    (int)response.StatusCode == 307 ||
+                    (int)response.StatusCode == 308)
+                {
+                    var redirectUri = response.Headers.Location;
+                    if (redirectUri == null) return false;
+
+                    using var echoResponse = await Http.GetAsync(redirectUri, CancellationToken.None);
+                    if (!echoResponse.IsSuccessStatusCode) return false;
+                    string body = await echoResponse.Content.ReadAsStringAsync();
+                    return IsSuccessResponse(body);
+                }
+
+                if (!response.IsSuccessStatusCode) return false;
+                string directBody = await response.Content.ReadAsStringAsync();
+                return IsSuccessResponse(directBody);
+            }
+            catch (Exception ex)
+            {
+                LnDLog.LogWarning($"[TelemetrySender] Falha ao solicitar exclusão: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                _isSending = false;
+                SendLock.Release();
+            }
+        }
+
+        private static bool IsSuccessResponse(string body)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return false;
+            try
+            {
+                var result = JsonUtility.FromJson<TelemetryResponse>(body);
+                return result != null && (
+                    string.Equals(result.result, "success", StringComparison.OrdinalIgnoreCase) ||
+                    result.success);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static async Task<bool> FlushPendingInternalAsync(CancellationToken ct)

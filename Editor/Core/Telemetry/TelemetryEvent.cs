@@ -76,14 +76,3 @@ namespace LaundryNDishes.Core
         }
     }
 }
-/*
-TelemetryQueue.Enqueue(new TelemetryEvent
-   {
-       installationId = LnDConfig.instance.InstallationId,
-       unityVersion = Application.unityVersion,
-       pluginVersion = TelemetryEvent.CurrentPluginVersion,
-       action = "GenerateTests",
-       mode = "Remote",
-       timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-   });
-*/

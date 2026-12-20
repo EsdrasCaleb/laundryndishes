@@ -165,6 +165,27 @@ namespace LaundryNDishes.Core
             }
         }
 
+        public static void ReenableDoNotSendAsPending()
+        {
+            lock (CacheLock)
+            {
+                var list = Load();
+                bool changed = false;
+
+                foreach (var ev in list)
+                {
+                    if (ev != null && ev.state == TelemetryState.DoNotSend)
+                    {
+                        ev.state = TelemetryState.Pending;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                    Save(list);
+            }
+        }
+
         public static void MarkAllAsDoNotSend()
         {
             lock (CacheLock)
@@ -184,17 +205,56 @@ namespace LaundryNDishes.Core
         public static List<TelemetryEvent> GetReenableData()
         {
             lock (CacheLock)
-                return Load().FindAll(e => e != null && (
-                    e.state == TelemetryState.Pending ||
-                    e.state == TelemetryState.DoNotSend));
+                return Load().FindAll(e => e != null &&
+                    (e.state == TelemetryState.Pending || e.state == TelemetryState.DoNotSend));
         }
 
         private static void Save(List<TelemetryEvent> list)
         {
             lock (CacheLock)
             {
-                var wrapper = new TelemetryWrapper { items = list };
-                File.WriteAllText(PathFile, JsonUtility.ToJson(wrapper, true));
+                string dir = Path.GetDirectoryName(PathFile);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                string json = JsonUtility.ToJson(new TelemetryWrapper { items = list }, true);
+                string tempPath = PathFile + ".tmp";
+                string backupPath = PathFile + ".bak";
+
+                try
+                {
+                    File.WriteAllText(tempPath, json);
+
+                    if (File.Exists(PathFile))
+                    {
+                        try
+                        {
+                            File.Replace(tempPath, PathFile, backupPath, ignoreMetadataErrors: true);
+                        }
+                        catch
+                        {
+                            // Fallback se antivírus/filesystem bloquear File.Replace
+                            if (File.Exists(backupPath))
+                                File.Delete(backupPath);
+                            File.Copy(PathFile, backupPath, overwrite: true);
+                            File.Copy(tempPath, PathFile, overwrite: true);
+                        }
+                    }
+                    else
+                    {
+                        File.Move(tempPath, PathFile);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LnDLog.LogWarning($"[TelemetryQueue] Falha ao salvar fila de telemetria: {ex.Message}");
+                }
+                finally
+                {
+                    // Garante que backup e temporário morram para não deixar lixo no disco
+                    try { if (File.Exists(backupPath)) File.Delete(backupPath); } catch { }
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
             }
         }
 
